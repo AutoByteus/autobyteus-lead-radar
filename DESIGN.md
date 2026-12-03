@@ -38,6 +38,27 @@ Main flows:
 - **Lifecycle.** Run events, the stream's turn end and the worker start close
   any search still running, so none stays running forever.
 
+## Terminology
+
+The app's words, used the same in code, tables, tools and UI.
+
+| Word | Meaning |
+| --- | --- |
+| Search | One Lead Radar request for one target. It owns one agent run |
+| Target | What the user typed: a website URL or a product name |
+| Settings | The user's Lead Radar configuration: tone, disclosure name, platforms, max leads, Tavily key |
+| Platform | A site to search (Reddit, Hacker News…). In this app, never the AutoByteus platform |
+| Search mode | How a search finds posts: `tavily` (Lead Radar's own Tavily search, through `search_tavily`) or `runtime` (the runtime's own web search). Stored per search |
+| Profile | The agent's description of the target product |
+| Stage | Where a running search is: `reading_product`, `finding_posts` or `writing_drafts`. Derived when reading, not stored |
+| Lead | One public post by a person, with source URL, quote, score, reason and quote check |
+| Quote check | `verified` \| `unverified` \| `unchecked`: whether the quote was found in the text Lead Radar's own search returned for that URL |
+| Company | A target company showing a buying signal (`hiring`, `launch`, `funding`, `other`) |
+| Draft | A suggested reply to one lead, with a decision (`pending`, `approved`, `rejected`) |
+| Disclosure line | The sentence in every draft that says the writer works on the product |
+| Tavily query | One `search_tavily` call and its results, recorded for quote and source checks |
+| Failure kind | Why a search failed; one kind per cause |
+
 ## Conventions
 
 - **One owner per rule.** Each rule lives in one service: settings in
@@ -73,9 +94,13 @@ Main flows:
 - **Build.** Use `npm ci --include=dev`: an environment with
   `NODE_ENV=production` otherwise skips the devkit.
 - **Release file.** A release asset is `lead-radar-<version>.tar.gz`, made by
-  `tar -C dist/importable-package -czf …`, holding exactly
-  `applications/lead-radar/`, with its SHA-256. That is the format the
-  AutoByteus Applications list installs.
+  `tar -C dist/importable-package -czf …` and holding exactly
+  `applications/lead-radar/`, together with its SHA-256. That is the format the
+  AutoByteus Applications listing installs. The listing entry
+  (`autobyteus/lead-radar`) is a pull request on
+  `AutoByteus/autobyteus-applications`, and its `requires` values must equal
+  what the package declares. A new version is a new release file and an entry
+  with a higher `version`.
 
 ## Design Cases
 
