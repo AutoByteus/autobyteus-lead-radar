@@ -1,0 +1,82 @@
+# Design
+
+How Lead Radar is built and the design rules a change here follows. Read it
+before designing a change, and during implementation and review. General design
+practice is not repeated here.
+
+## Architecture Overview
+
+Lead Radar is an AutoByteus application: a company website or product name goes
+in, and public posts by people with the problem the product solves come out,
+with scores, target companies and reply drafts the user approves. Nothing is
+ever posted.
+
+It is a standalone project built only on the published npm packages
+`@autobyteus/application-{sdk-contracts,frontend-sdk,backend-sdk,devkit}`. It
+never depends on the AutoByteus source repository.
+
+| Part | Lives in | Owns |
+| --- | --- | --- |
+| Manifest | `application.json` | Identity, the AGENT slot `leadFinder`, the agent tools (`agentTools`), the user settings (`configurationFields`) |
+| Build config | `autobyteus-app.config.mjs` | Source folders and which backend exposures are on (queries, commands, notifications, event handlers) |
+| Page | `src/frontend/` | Showing settings, history, a search's progress and results; draft actions. Talks to the backend only through queries, commands and the `search-changed` notification |
+| Backend | `src/backend/` | All rules and all writes. `index.ts` composes; `agent-tools/` and the query and command handlers are thin entries; `services/` own the rules; `repositories/` hold SQL only; `domain/` holds types and the platform list; `migrations/` the schema |
+| Agent | `src/agents/lead-radar/` | Instructions and default config of the bundled agent that does the search on the user's runtime |
+
+Main flows:
+
+- **Start.** The page calls `startSearch`. Settings are read once and stored on
+  the search row, the agent run is started with the search ID as its launch
+  request ID, and the launch message is built from the row.
+- **Results.** The agent delivers everything through the app tools
+  (`submit_profile`, `submit_leads`, `submit_companies`, `submit_drafts`,
+  `report_search_failure`). Each tool finds its search from the caller's
+  binding, applies the rule, writes and notifies the page.
+- **Optional own search.** With a Tavily key in the settings, the agent
+  searches through `search_tavily`. The backend calls Tavily and records what
+  came back, so quotes can be checked against it.
+- **Lifecycle.** Run events, the stream's turn end and the worker start close
+  any search still running, so none stays running forever.
+
+## Conventions
+
+- **One owner per rule.** Each rule lives in one service: settings in
+  `SearchSettingsService`, Tavily and the key in `TavilySearchService`, results
+  in `SearchResultService`, the search state machine in
+  `SearchLifecycleService`. Handlers and the page never repeat a rule.
+- **The model never names a search.** App tools identify the search by the
+  caller binding, never by an ID the model passes.
+- **Settings are fixed per search.** Read the user's configuration only through
+  `SearchSettingsService`, and only to start a search or to answer
+  `getSettings`. Every later rule reads the search row. A settings change
+  affects only new searches.
+- **Store what you decide.** Write the search mode, the quote check and the
+  failure kind as stored values, never inferred later from missing rows.
+- **The Tavily key.** Only `TavilySearchService` calls `resolveSecret`, and only
+  for the moment of the request. Never store, log, return or notify the key,
+  and never return a Tavily error body to the agent: map errors to fixed
+  messages. Tests use a synthetic key and assert it appears in no output.
+- **State changes are conditional.** Every write of a search's status is one
+  `UPDATE … WHERE status = 'running'`, so concurrent events cannot overwrite a
+  finished search. Run events arrive at least once.
+- **Tool input limits.** The tool schema can state only types, enums and
+  patterns. Lengths and list sizes are refused by the handler, and the tool's
+  description states them.
+- **Platform list.** `src/backend/domain/platforms.ts` is the only list of the
+  sites to search and their domains. The manifest's `platforms` options must
+  equal it; a unit test checks this.
+- **Schema changes.** The schema lives in numbered SQL files in
+  `src/backend/migrations/`. Once a version is released, change the schema only
+  with a new numbered file; never edit a released one.
+- **Size.** Keep each source file under 500 lines; split by responsibility
+  before that.
+- **Build.** Use `npm ci --include=dev`: an environment with
+  `NODE_ENV=production` otherwise skips the devkit.
+- **Release file.** A release asset is `lead-radar-<version>.tar.gz`, made by
+  `tar -C dist/importable-package -czf …`, holding exactly
+  `applications/lead-radar/`, with its SHA-256. That is the format the
+  AutoByteus Applications list installs.
+
+## Design Cases
+
+None yet.
