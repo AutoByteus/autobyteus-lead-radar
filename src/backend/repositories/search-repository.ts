@@ -67,8 +67,8 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
 });
 
 /**
- * Every writer of `status` is one conditional UPDATE guarded by `status = 'running'` and returns whether a row
- * changed, so a repeated or late signal changes nothing and the caller notifies only on a change.
+ * Every writer is one conditional UPDATE guarded by `status = 'running'`, so a repeated or late signal changes
+ * nothing. Only `fail` reports whether a row changed: its caller notifies the page only on a change.
  */
 export const createSearchRepository = (db: DatabaseSync) => ({
   insertRunning(input: {
@@ -137,9 +137,8 @@ export const createSearchRepository = (db: DatabaseSync) => ({
   },
 
   /** Sets (or replaces) the profile while the search runs and no lead list has arrived. */
-  setProfile(searchId: string, profile: SearchProfile): boolean {
-    const result = db
-      .prepare(
+  setProfile(searchId: string, profile: SearchProfile): void {
+    db.prepare(
         `UPDATE searches
             SET product_name = ?, summary = ?, ideal_customer = ?, problems_json = ?, pain_phrases_json = ?
           WHERE search_id = ? AND status = 'running' AND leads_submitted_at IS NULL`,
@@ -152,29 +151,24 @@ export const createSearchRepository = (db: DatabaseSync) => ({
         stringifyJson(profile.painPhrases),
         searchId,
       );
-    return result.changes > 0;
   },
 
   /** Records that the lead list arrived, with the queries the agent ran; needs the profile. */
-  markLeadsSubmitted(searchId: string, at: string, queriesRun: readonly string[]): boolean {
-    const result = db
-      .prepare(
+  markLeadsSubmitted(searchId: string, at: string, queriesRun: readonly string[]): void {
+    db.prepare(
         `UPDATE searches SET leads_submitted_at = ?, queries_run_json = ?
           WHERE search_id = ? AND status = 'running' AND product_name IS NOT NULL`,
       )
       .run(at, stringifyJson(queriesRun), searchId);
-    return result.changes > 0;
   },
 
   /** The only writer of `done`; needs the lead list. */
-  complete(searchId: string, finishedAt: string): boolean {
-    const result = db
-      .prepare(
+  complete(searchId: string, finishedAt: string): void {
+    db.prepare(
         `UPDATE searches SET status = 'done', finished_at = ?
           WHERE search_id = ? AND status = 'running' AND leads_submitted_at IS NOT NULL`,
       )
       .run(finishedAt, searchId);
-    return result.changes > 0;
   },
 
   /** The only writer of `failed`, for every failure kind. */

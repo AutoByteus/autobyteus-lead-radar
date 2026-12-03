@@ -60,6 +60,11 @@ describe("Settings: what a new search uses", () => {
       expect(await settings().summary()).toMatchObject({ tavilyKey: "unavailable", searchMode: null });
     });
 
+    it("fails loudly when the snapshot carries no state for the key (the server always reports one)", async () => {
+      fake.behavior.snapshot = { ...snapshot({}, "SET"), secrets: {} };
+      await expect(settings().summary()).rejects.toThrow(/no state for tavilyApiKey/);
+    });
+
     it("treats a blank disclosure name as none and drops unknown platforms", async () => {
       fake.behavior.snapshot = snapshot({ disclosureName: "   ", platforms: ["reddit", "myspace"] });
       expect(await settings().summary()).toMatchObject({ disclosureName: null, platforms: ["reddit"] });

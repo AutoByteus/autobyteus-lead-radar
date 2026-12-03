@@ -1,3 +1,4 @@
+import type { ApplicationConfigurationSecretState } from "@autobyteus/application-backend-sdk";
 import {
   DRAFT_TONES,
   TAVILY_KEY_FIELD,
@@ -12,7 +13,7 @@ import { isPlatformValue, type PlatformValue } from "../domain/platforms.js";
 
 export type NewSearchSettings = { settings: SearchSettings; searchMode: SearchMode };
 
-const TAVILY_KEY_STATES: Record<string, TavilyKeyState> = {
+const TAVILY_KEY_STATES: Record<ApplicationConfigurationSecretState, TavilyKeyState> = {
   SET: "set",
   NOT_SET: "notSet",
   UNAVAILABLE: "unavailable",
@@ -29,7 +30,9 @@ export const createSearchSettingsService = (context: Pick<LeadRadarContext, "con
   const readSummary = async (): Promise<SettingsSummary> => {
     const snapshot = await context.configuration.read();
     const { draftTone, disclosureName, platforms, maxLeads } = snapshot.values;
-    const tavilyKey = TAVILY_KEY_STATES[snapshot.secrets[TAVILY_KEY_FIELD] ?? "UNAVAILABLE"] ?? "unavailable";
+    const secretState = snapshot.secrets[TAVILY_KEY_FIELD];
+    if (!secretState) throw new Error(`The configuration snapshot has no state for ${TAVILY_KEY_FIELD}.`);
+    const tavilyKey = TAVILY_KEY_STATES[secretState];
     return {
       draftTone: DRAFT_TONES.includes(draftTone as DraftTone) ? (draftTone as DraftTone) : null,
       disclosureName: typeof disclosureName === "string" && disclosureName.trim() ? disclosureName.trim() : null,
