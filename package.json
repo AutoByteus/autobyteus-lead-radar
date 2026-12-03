@@ -1,0 +1,27 @@
+{
+  "name": "@autobyteus/lead-radar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "autobyteus-app pack",
+    "validate": "autobyteus-app validate --package-root dist/importable-package",
+    "dev": "autobyteus-app dev",
+    "dev:studio": "autobyteus-app dev --host studio",
+    "start": "autobyteus-app start",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --no-watch",
+    "package:release": "node scripts/package-release.mjs"
+  },
+  "dependencies": {
+    "@autobyteus/application-backend-sdk": "^0.1.1",
+    "@autobyteus/application-frontend-sdk": "^0.1.1"
+  },
+  "devDependencies": {
+    "@autobyteus/application-devkit": "^0.1.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "license": "UNLICENSED"
+}

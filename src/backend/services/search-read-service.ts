@@ -1,0 +1,66 @@
+import type {
+  LeadView,
+  SearchDetail,
+  SearchListItem,
+  SearchRow,
+  SearchStage,
+} from "../domain/lead-radar-model.js";
+import type { LeadRadarContext } from "../domain/lead-radar-context.js";
+import { withAppDatabase } from "../repositories/app-database.js";
+import { createDraftRepository } from "../repositories/draft-repository.js";
+import { createLeadRepository } from "../repositories/lead-repository.js";
+import { createSearchRepository } from "../repositories/search-repository.js";
+
+/** The one place the stage is derived: from what the agent has delivered so far. */
+const stageOf = (search: SearchRow): SearchStage => {
+  if (search.profile === null) return "reading_product";
+  if (search.leadsSubmittedAt === null) return "finding_posts";
+  return "writing_drafts";
+};
+
+export const createSearchReadService = (context: LeadRadarContext) => ({
+  listSearches(): SearchListItem[] {
+    return withAppDatabase(context.storage.appDatabasePath, (db) =>
+      createSearchRepository(db).listWithLeadCounts(),
+    );
+  },
+
+  getSearch(searchId: string): SearchDetail {
+    return withAppDatabase(context.storage.appDatabasePath, (db) => {
+      const search = createSearchRepository(db).getById(searchId);
+      if (!search) throw new Error("This search does not exist.");
+      const draftByLeadId = new Map(
+        createDraftRepository(db).listBySearch(searchId).map((draft) => [draft.leadId, draft]),
+      );
+      const leads: LeadView[] = createLeadRepository(db)
+        .listBySearch(searchId)
+        .map(({ searchId: _searchId, position: _position, ...lead }) => {
+          const draft = draftByLeadId.get(lead.leadId);
+          return {
+            ...lead,
+            draft: draft
+              ? {
+                  draftId: draft.draftId,
+                  text: draft.text,
+                  editedText: draft.editedText,
+                  decision: draft.decision,
+                  decidedAt: draft.decidedAt,
+                }
+              : null,
+          };
+        });
+      return {
+        searchId: search.searchId,
+        target: search.target,
+        status: search.status,
+        stage: stageOf(search),
+        createdAt: search.createdAt,
+        finishedAt: search.finishedAt,
+        failureKind: search.failureKind,
+        failureMessage: search.failureMessage,
+        profile: search.profile,
+        leads,
+      };
+    });
+  },
+});
