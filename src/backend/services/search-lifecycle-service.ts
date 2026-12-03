@@ -35,7 +35,8 @@ export type SearchRunEnd = "failed" | "terminated" | "orphaned";
  * repeated or late signal changes nothing, and a notification goes out only when a row changed.
  */
 export const createSearchLifecycleService = (context: LeadRadarContext) => {
-  const failRunning = async (searchId: string, failure: Failure): Promise<void> => {
+  /** The single conditional writer of `failed`; true when a row changed (the page is told only then). */
+  const failRunning = async (searchId: string, failure: Failure): Promise<boolean> => {
     const changed = withAppDatabase(context.storage.appDatabasePath, (db) =>
       createSearchRepository(db).fail({
         searchId,
@@ -45,6 +46,7 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
       }),
     );
     if (changed) await context.publishNotification(SEARCH_CHANGED_TOPIC, { searchId });
+    return changed;
   };
 
   const terminateBinding = async (binding: ApplicationAgentBinding | ApplicationAgentTeamBinding | null): Promise<void> => {
@@ -62,8 +64,18 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
 
   return {
     /** The launch could not start a run (DS-001). */
-    failLaunch: (searchId: string, message: string): Promise<void> =>
-      failRunning(searchId, { kind: "launch_failed", message }),
+    async failLaunch(searchId: string, message: string): Promise<void> {
+      await failRunning(searchId, { kind: "launch_failed", message });
+    },
+
+    /** `search_tavily` found the key unusable (missing, refused or out of credits); the run ends at its turn end. */
+    async failTavily(searchId: string, message: string): Promise<void> {
+      await failRunning(searchId, { kind: "tavily_failed", message });
+    },
+
+    /** The agent reported that it cannot do the search. False when the search was no longer running. */
+    reportAgentFailure: (searchId: string, reason: "no_web_search" | "other", message: string): Promise<boolean> =>
+      failRunning(searchId, { kind: reason === "no_web_search" ? "no_web_search" : "agent_reported", message }),
 
     /** A framework run event ended the run of a search (it is delivered at least once). */
     async onRunEnded(binding: ApplicationAgentBinding | ApplicationAgentTeamBinding, end: SearchRunEnd): Promise<void> {

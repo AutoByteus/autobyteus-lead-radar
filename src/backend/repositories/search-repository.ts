@@ -1,11 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  DraftTone,
   FailureKind,
   SearchListItem,
+  SearchMode,
   SearchProfile,
   SearchRow,
+  SearchSettings,
   SearchStatus,
 } from "../domain/lead-radar-model.js";
+import type { PlatformValue } from "../domain/platforms.js";
 import { parseJson, stringifyJson } from "./app-database.js";
 
 type SearchDbRow = {
@@ -16,16 +20,23 @@ type SearchDbRow = {
   finished_at: string | null;
   failure_kind: FailureKind | null;
   failure_message: string | null;
+  draft_tone: DraftTone;
+  disclosure_name: string | null;
+  platforms_json: string;
+  max_leads: number;
+  search_mode: SearchMode;
   product_name: string | null;
   summary: string | null;
   ideal_customer: string | null;
   problems_json: string | null;
   pain_phrases_json: string | null;
   leads_submitted_at: string | null;
+  queries_run_json: string | null;
 };
 
 const COLUMNS = `search_id, target, status, created_at, finished_at, failure_kind, failure_message,
-  product_name, summary, ideal_customer, problems_json, pain_phrases_json, leads_submitted_at`;
+  draft_tone, disclosure_name, platforms_json, max_leads, search_mode,
+  product_name, summary, ideal_customer, problems_json, pain_phrases_json, leads_submitted_at, queries_run_json`;
 
 const mapRow = (row: SearchDbRow): SearchRow => ({
   searchId: row.search_id,
@@ -35,6 +46,13 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
   finishedAt: row.finished_at,
   failureKind: row.failure_kind,
   failureMessage: row.failure_message,
+  settings: {
+    draftTone: row.draft_tone,
+    disclosureName: row.disclosure_name,
+    platforms: parseJson<PlatformValue[]>(row.platforms_json) ?? [],
+    maxLeads: row.max_leads,
+  },
+  searchMode: row.search_mode,
   profile: row.product_name === null
     ? null
     : {
@@ -45,6 +63,7 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
         painPhrases: parseJson<string[]>(row.pain_phrases_json) ?? [],
       },
   leadsSubmittedAt: row.leads_submitted_at,
+  queriesRun: parseJson<string[]>(row.queries_run_json),
 });
 
 /**
@@ -52,10 +71,27 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
  * changed, so a repeated or late signal changes nothing and the caller notifies only on a change.
  */
 export const createSearchRepository = (db: DatabaseSync) => ({
-  insertRunning(input: { searchId: string; target: string; createdAt: string }): void {
+  insertRunning(input: {
+    searchId: string;
+    target: string;
+    createdAt: string;
+    settings: SearchSettings;
+    searchMode: SearchMode;
+  }): void {
     db.prepare(
-      `INSERT INTO searches (search_id, target, status, created_at) VALUES (?, ?, 'running', ?)`,
-    ).run(input.searchId, input.target, input.createdAt);
+      `INSERT INTO searches (search_id, target, status, created_at, draft_tone, disclosure_name, platforms_json,
+                             max_leads, search_mode)
+       VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.searchId,
+      input.target,
+      input.createdAt,
+      input.settings.draftTone,
+      input.settings.disclosureName,
+      stringifyJson(input.settings.platforms),
+      input.settings.maxLeads,
+      input.searchMode,
+    );
   },
 
   getById(searchId: string): SearchRow | null {
@@ -119,14 +155,14 @@ export const createSearchRepository = (db: DatabaseSync) => ({
     return result.changes > 0;
   },
 
-  /** Records that the lead list arrived; needs the profile. */
-  markLeadsSubmitted(searchId: string, at: string): boolean {
+  /** Records that the lead list arrived, with the queries the agent ran; needs the profile. */
+  markLeadsSubmitted(searchId: string, at: string, queriesRun: readonly string[]): boolean {
     const result = db
       .prepare(
-        `UPDATE searches SET leads_submitted_at = ?
+        `UPDATE searches SET leads_submitted_at = ?, queries_run_json = ?
           WHERE search_id = ? AND status = 'running' AND product_name IS NOT NULL`,
       )
-      .run(at, searchId);
+      .run(at, stringifyJson(queriesRun), searchId);
     return result.changes > 0;
   },
 

@@ -4,7 +4,7 @@ import { createSearchLifecycleService, INTERRUPTED_MESSAGE } from "../src/backen
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { lead, profile } from "./support/sample-results.js";
+import { insertRunningSearch, lead, queries, profile } from "./support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null };
 
@@ -36,7 +36,9 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const searchId = await startSearch("  cal.com  ");
       expect(state(searchId)).toMatchObject({ status: "running", failure_kind: null });
       expect(fake.query<{ target: string }>("SELECT target FROM searches")[0]!.target).toBe("cal.com");
-      expect(fake.calls.startAgent).toEqual([{ launchRequestId: searchId, text: "Find leads for this target: cal.com" }]);
+      expect(fake.calls.startAgent).toHaveLength(1);
+      expect(fake.calls.startAgent[0]).toMatchObject({ launchRequestId: searchId });
+      expect(fake.calls.startAgent[0]!.text).toMatch(/^Find leads for this target: cal\.com\n/);
       expect(fake.calls.subscribe).toEqual([bindingOf(searchId).bindingId]);
       expect(fake.calls.notifications.at(-1)).toEqual({ topic: "search-changed", payload: { searchId } });
     });
@@ -47,8 +49,8 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
     });
 
     it("refuses an empty target and a too long one, writing nothing", async () => {
-      await expect(createSearchLaunchService(fake.context).start("   ")).rejects.toThrow(/company website or a product name/);
-      await expect(createSearchLaunchService(fake.context).start("x".repeat(301))).rejects.toThrow(/1 to 300/);
+      await expect(createSearchLaunchService(fake.context).start("   ")).rejects.toThrow(/Type a website or product name/);
+      await expect(createSearchLaunchService(fake.context).start("x".repeat(301))).rejects.toThrow(/up to 300 characters/);
       expect(fake.query("SELECT 1 FROM searches")).toEqual([]);
     });
 
@@ -123,8 +125,8 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: [lead(1, 9)] });
-      await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "d" }] });
+      await tools.submitLeads(bindingId, { leads: [lead(1, 9)], queriesRun: queries });
+      await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "d (disclosure: I work on Cal.com)" }] });
       expect(fake.calls.terminate).toEqual([]);
       const before = changes();
 
@@ -210,7 +212,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: [] });
+      await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [] });
       await ended(searchId, "terminated");
       expect(state(searchId).status).toBe("done");
@@ -235,7 +237,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: [] });
+      await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [] });
       await createSearchLifecycleService(fake.context).stop(searchId);
       expect(state(searchId).status).toBe("done");
@@ -250,7 +252,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const doneBinding = bindingOf(done).bindingId;
       await tools.submitProfile(doneBinding, profile);
-      await tools.submitLeads(doneBinding, { leads: [] });
+      await tools.submitLeads(doneBinding, { leads: [], queriesRun: queries });
       await tools.submitDrafts(doneBinding, { drafts: [] });
       const stale = fake.addBinding("some-old-search", "FAILED");
       fake.calls.subscribe.length = 0;

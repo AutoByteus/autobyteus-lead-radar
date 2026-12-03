@@ -1,4 +1,5 @@
 import type {
+  CompanyView,
   LeadView,
   SearchDetail,
   SearchListItem,
@@ -7,6 +8,7 @@ import type {
 } from "../domain/lead-radar-model.js";
 import type { LeadRadarContext } from "../domain/lead-radar-context.js";
 import { withAppDatabase } from "../repositories/app-database.js";
+import { createCompanyRepository } from "../repositories/company-repository.js";
 import { createDraftRepository } from "../repositories/draft-repository.js";
 import { createLeadRepository } from "../repositories/lead-repository.js";
 import { createSearchRepository } from "../repositories/search-repository.js";
@@ -49,6 +51,9 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
               : null,
           };
         });
+      const companies: CompanyView[] = createCompanyRepository(db)
+        .listBySearch(searchId)
+        .map(({ searchId: _searchId, position: _position, ...company }) => company);
       return {
         searchId: search.searchId,
         target: search.target,
@@ -58,8 +63,11 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
         finishedAt: search.finishedAt,
         failureKind: search.failureKind,
         failureMessage: search.failureMessage,
+        settings: { ...search.settings, searchMode: search.searchMode },
         profile: search.profile,
+        queriesRun: search.queriesRun,
         leads,
+        companies,
       };
     });
   },

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { LeadRow } from "../domain/lead-radar-model.js";
+import type { LeadRow, QuoteCheck } from "../domain/lead-radar-model.js";
 
 type LeadDbRow = {
   lead_id: string;
@@ -13,9 +13,11 @@ type LeadDbRow = {
   quote: string;
   score: number;
   reason: string;
+  quote_check: QuoteCheck;
 };
 
-const COLUMNS = "lead_id, search_id, position, url, platform, title, author, posted_at, quote, score, reason";
+const COLUMNS =
+  "lead_id, search_id, position, url, platform, title, author, posted_at, quote, score, reason, quote_check";
 
 const mapRow = (row: LeadDbRow): LeadRow => ({
   leadId: row.lead_id,
@@ -29,6 +31,7 @@ const mapRow = (row: LeadDbRow): LeadRow => ({
   quote: row.quote,
   score: row.score,
   reason: row.reason,
+  quoteCheck: row.quote_check,
 });
 
 export const createLeadRepository = (db: DatabaseSync) => ({
@@ -36,7 +39,7 @@ export const createLeadRepository = (db: DatabaseSync) => ({
   replaceForSearch(searchId: string, leads: readonly LeadRow[]): void {
     db.prepare(`DELETE FROM leads WHERE search_id = ?`).run(searchId);
     const insert = db.prepare(
-      `INSERT INTO leads (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO leads (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const lead of leads) {
       insert.run(
@@ -51,6 +54,7 @@ export const createLeadRepository = (db: DatabaseSync) => ({
         lead.quote,
         lead.score,
         lead.reason,
+        lead.quoteCheck,
       );
     }
   },

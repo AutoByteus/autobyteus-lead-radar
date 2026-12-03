@@ -7,6 +7,6 @@ export const submitLeads: ApplicationAgentToolHandler = async (input, context) =
   toToolResult(
     await createSearchResultService(context).submitLeads(
       context.caller.bindingId,
-      input as { leads: LeadInput[] },
+      input as { leads: LeadInput[]; queriesRun: string[] },
     ),
   );

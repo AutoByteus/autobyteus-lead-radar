@@ -1,45 +1,36 @@
 import { randomUUID } from "node:crypto";
 import {
   MAX_DRAFTS_PER_SEARCH,
-  MAX_LEADS_PER_SEARCH,
   MIN_DRAFT_SCORE,
   SEARCH_CHANGED_TOPIC,
   type LeadInput,
   type LeadRow,
+  type QuoteCheck,
   type SearchProfile,
-  type SearchRow,
 } from "../domain/lead-radar-model.js";
 import type { LeadRadarContext } from "../domain/lead-radar-context.js";
 import { withAppDatabase, withTransaction } from "../repositories/app-database.js";
 import { createDraftRepository } from "../repositories/draft-repository.js";
 import { createLeadRepository } from "../repositories/lead-repository.js";
 import { createSearchRepository } from "../repositories/search-repository.js";
+import { createTavilyQueryRepository, type TavilyResultRow } from "../repositories/tavily-query-repository.js";
+import { normalizeUrl, quoteFound } from "./quote-matcher.js";
+import { createSearchLifecycleService } from "./search-lifecycle-service.js";
+import { accept, loadSearch, NOT_RUNNING, refuse, searchIdOfCaller, type ToolOutcome } from "./tool-call.js";
 
-/** What a tool call gets back: the agent reads `text` and corrects itself after a refusal. */
-export type ToolOutcome = { accepted: boolean; text: string };
-
-const accept = (text: string): ToolOutcome => ({ accepted: true, text });
-const refuse = (text: string): ToolOutcome => ({ accepted: false, text });
-
-const NOT_RUNNING = "This search is no longer running.";
+/** The check of one lead's quote against what Lead Radar's own search returned for that URL. */
+const quoteCheckOf = (lead: LeadInput, recorded: readonly TavilyResultRow[]): QuoteCheck => {
+  const wanted = normalizeUrl(lead.url);
+  const sameUrl = recorded.filter((result) => normalizeUrl(result.url) === wanted);
+  if (sameUrl.length === 0) return "unchecked";
+  return sameUrl.some((result) => quoteFound(lead.quote, result.content)) ? "verified" : "unverified";
+};
 
 /**
  * Owns which result the agent may deliver when, and their writes. A refusal writes nothing. The search is found
- * from the caller's binding (`launchRequestId` is the search ID); the model never passes an ID.
+ * from the caller's binding; the model never passes an ID. Companies are in `company-result-service.ts`.
  */
 export const createSearchResultService = (context: LeadRadarContext) => {
-  const searchIdOf = async (bindingId: string): Promise<string> => {
-    const binding = await context.agentExecution.get(bindingId);
-    if (!binding) throw new Error(`No run is attached to binding ${bindingId}.`);
-    return binding.launchRequestId;
-  };
-
-  const loadSearch = (searches: ReturnType<typeof createSearchRepository>, searchId: string): SearchRow => {
-    const search = searches.getById(searchId);
-    if (!search) throw new Error(`Search ${searchId} does not exist.`);
-    return search;
-  };
-
   const notifyIfAccepted = async (searchId: string, outcome: ToolOutcome): Promise<ToolOutcome> => {
     if (outcome.accepted) await context.publishNotification(SEARCH_CHANGED_TOPIC, { searchId });
     return outcome;
@@ -47,7 +38,7 @@ export const createSearchResultService = (context: LeadRadarContext) => {
 
   return {
     async submitProfile(bindingId: string, profile: SearchProfile): Promise<ToolOutcome> {
-      const searchId = await searchIdOf(bindingId);
+      const searchId = await searchIdOfCaller(context, bindingId);
       const outcome = withAppDatabase(context.storage.appDatabasePath, (db) =>
         withTransaction(db, () => {
           const searches = createSearchRepository(db);
@@ -61,22 +52,34 @@ export const createSearchResultService = (context: LeadRadarContext) => {
       return notifyIfAccepted(searchId, outcome);
     },
 
-    async submitLeads(bindingId: string, input: { leads: readonly LeadInput[] }): Promise<ToolOutcome> {
-      const searchId = await searchIdOf(bindingId);
+    async submitLeads(
+      bindingId: string,
+      input: { leads: readonly LeadInput[]; queriesRun: readonly string[] },
+    ): Promise<ToolOutcome> {
+      const searchId = await searchIdOfCaller(context, bindingId);
       const outcome = withAppDatabase(context.storage.appDatabasePath, (db) =>
         withTransaction(db, () => {
           const searches = createSearchRepository(db);
+          const tavily = createTavilyQueryRepository(db);
           const search = loadSearch(searches, searchId);
           if (search.status !== "running") return refuse(NOT_RUNNING);
           if (search.profile === null) return refuse("Submit the profile first.");
-          if (input.leads.length > MAX_LEADS_PER_SEARCH) {
-            return refuse(`At most ${MAX_LEADS_PER_SEARCH} leads; you sent ${input.leads.length}.`);
-          }
+          const { maxLeads } = search.settings;
+          if (input.leads.length > maxLeads) return refuse(`At most ${maxLeads} leads; you sent ${input.leads.length}.`);
           const seen = new Set<string>();
           for (const lead of input.leads) {
             if (seen.has(lead.url)) return refuse(`Duplicate url: ${lead.url}`);
             seen.add(lead.url);
           }
+          if (input.leads.length === 0) {
+            if (input.queriesRun.length === 0) {
+              return refuse("Run your searches first: an empty list needs the queries you ran.");
+            }
+            if (search.searchMode === "tavily" && !tavily.hasPostsQuery(searchId)) {
+              return refuse("Search with search_tavily (scope posts) before reporting no leads.");
+            }
+          }
+          const recorded = tavily.listResults(searchId);
           const rows: LeadRow[] = input.leads.map((lead, position) => ({
             leadId: randomUUID(),
             searchId,
@@ -89,12 +92,13 @@ export const createSearchResultService = (context: LeadRadarContext) => {
             quote: lead.quote,
             score: lead.score,
             reason: lead.reason,
+            quoteCheck: quoteCheckOf(lead, recorded),
           }));
           createLeadRepository(db).replaceForSearch(searchId, rows);
-          searches.markLeadsSubmitted(searchId, new Date().toISOString());
+          searches.markLeadsSubmitted(searchId, new Date().toISOString(), input.queriesRun);
           const eligible = rows.filter((lead) => lead.score >= MIN_DRAFT_SCORE).length;
           return accept(
-            `${rows.length} leads saved (${eligible} score ${MIN_DRAFT_SCORE} or more). Next, call submit_drafts.`,
+            `${rows.length} leads saved (${eligible} score ${MIN_DRAFT_SCORE} or more). Next, optionally call submit_companies, then call submit_drafts.`,
           );
         }),
       );
@@ -105,7 +109,7 @@ export const createSearchResultService = (context: LeadRadarContext) => {
       bindingId: string,
       input: { drafts: ReadonlyArray<{ leadUrl: string; text: string }> },
     ): Promise<ToolOutcome> {
-      const searchId = await searchIdOf(bindingId);
+      const searchId = await searchIdOfCaller(context, bindingId);
       const outcome = withAppDatabase(context.storage.appDatabasePath, (db) =>
         withTransaction(db, () => {
           const searches = createSearchRepository(db);
@@ -121,6 +125,13 @@ export const createSearchResultService = (context: LeadRadarContext) => {
             if (lead.score < MIN_DRAFT_SCORE) return refuse(`Lead ${draft.leadUrl} scores below ${MIN_DRAFT_SCORE}.`);
             if (draftedUrls.has(draft.leadUrl)) return refuse(`Duplicate draft for leadUrl: ${draft.leadUrl}`);
             draftedUrls.add(draft.leadUrl);
+          }
+          if (input.drafts.some((draft) => !draft.text.toLowerCase().includes("disclosure"))) {
+            return refuse("Each draft needs a disclosure line containing the word 'disclosure'.");
+          }
+          const { disclosureName } = search.settings;
+          if (disclosureName && input.drafts.some((draft) => !draft.text.toLowerCase().includes(disclosureName.toLowerCase()))) {
+            return refuse(`Each draft's disclosure line must name ${disclosureName}.`);
           }
           const expected = Math.min(
             MAX_DRAFTS_PER_SEARCH,
@@ -145,23 +156,14 @@ export const createSearchResultService = (context: LeadRadarContext) => {
       return notifyIfAccepted(searchId, outcome);
     },
 
+    /** The failure is written by the lifecycle service's single conditional writer, which also notifies. */
     async reportFailure(
       bindingId: string,
       input: { reason: "no_web_search" | "other"; message: string },
     ): Promise<ToolOutcome> {
-      const searchId = await searchIdOf(bindingId);
-      const changed = withAppDatabase(context.storage.appDatabasePath, (db) =>
-        createSearchRepository(db).fail({
-          searchId,
-          kind: input.reason === "no_web_search" ? "no_web_search" : "agent_reported",
-          message: input.message,
-          finishedAt: new Date().toISOString(),
-        }),
-      );
-      return notifyIfAccepted(
-        searchId,
-        changed ? accept("The failure was reported. Stop now.") : refuse(NOT_RUNNING),
-      );
+      const searchId = await searchIdOfCaller(context, bindingId);
+      const changed = await createSearchLifecycleService(context).reportAgentFailure(searchId, input.reason, input.message);
+      return changed ? accept("The failure was reported. Stop now.") : refuse(NOT_RUNNING);
     },
   };
 };

@@ -1,5 +1,7 @@
 import { defineApplication } from "@autobyteus/application-backend-sdk";
 import { reportSearchFailure } from "./agent-tools/report-search-failure.js";
+import { searchTavily } from "./agent-tools/search-tavily.js";
+import { submitCompanies } from "./agent-tools/submit-companies.js";
 import { submitDrafts } from "./agent-tools/submit-drafts.js";
 import { submitLeads } from "./agent-tools/submit-leads.js";
 import { submitProfile } from "./agent-tools/submit-profile.js";
@@ -9,6 +11,7 @@ import { createDraftDecisionService } from "./services/draft-decision-service.js
 import { createSearchLaunchService } from "./services/search-launch-service.js";
 import { createSearchLifecycleService } from "./services/search-lifecycle-service.js";
 import { createSearchReadService } from "./services/search-read-service.js";
+import { createSearchSettingsService } from "./services/search-settings-service.js";
 
 export default defineApplication({
   definitionContractVersion: "7",
@@ -16,6 +19,7 @@ export default defineApplication({
     onStart: (context) => createSearchLifecycleService(context).recoverOnStart(),
   },
   queries: {
+    getSettings: (_input, context) => createSearchSettingsService(context).summary(),
     listSearches: (_input, context) => createSearchReadService(context).listSearches(),
     getSearch: (input, context) =>
       createSearchReadService(context).getSearch((input as { searchId: string }).searchId),
@@ -34,7 +38,9 @@ export default defineApplication({
   },
   agentToolHandlers: {
     submit_profile: submitProfile,
+    search_tavily: searchTavily,
     submit_leads: submitLeads,
+    submit_companies: submitCompanies,
     submit_drafts: submitDrafts,
     report_search_failure: reportSearchFailure,
   },

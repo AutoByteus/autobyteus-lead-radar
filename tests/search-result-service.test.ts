@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { createSearchRepository } from "../src/backend/repositories/search-repository.js";
-import { withAppDatabase } from "../src/backend/repositories/app-database.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { lead, leadList, profile } from "./support/sample-results.js";
+import { insertRunningSearch, lead, queries, leadList, profile } from "./support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null; finished_at: string | null };
 
@@ -14,9 +12,7 @@ describe("SearchResultService: which result is accepted when", () => {
   const searchId = "search-1";
 
   const startRunning = () => {
-    withAppDatabase(fake.context.storage.appDatabasePath, (db) =>
-      createSearchRepository(db).insertRunning({ searchId, target: "cal.com", createdAt: "2026-11-30T10:00:00.000Z" }),
-    );
+    insertRunningSearch(fake.context, { searchId });
     bindingId = fake.addBinding(searchId).bindingId;
   };
   const state = () =>
@@ -47,7 +43,7 @@ describe("SearchResultService: which result is accepted when", () => {
 
     it("refuses after the leads were submitted, and writes nothing", async () => {
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: leadList([9]) });
+      await tools.submitLeads(bindingId, { leads: leadList([9]), queriesRun: queries });
       fake.calls.notifications.length = 0;
       expect(await tools.submitProfile(bindingId, { ...profile, productName: "Other" })).toEqual({
         accepted: false,
@@ -69,7 +65,7 @@ describe("SearchResultService: which result is accepted when", () => {
 
   describe("submit_leads", () => {
     it("refuses before the profile", async () => {
-      expect(await tools.submitLeads(bindingId, { leads: leadList([9]) })).toEqual({ accepted: false, text: "Submit the profile first." });
+      expect(await tools.submitLeads(bindingId, { leads: leadList([9]), queriesRun: queries })).toEqual({ accepted: false, text: "Submit the profile first." });
       expect(leadCount()).toBe(0);
     });
 
@@ -77,6 +73,7 @@ describe("SearchResultService: which result is accepted when", () => {
       await tools.submitProfile(bindingId, profile);
       const outcome = await tools.submitLeads(bindingId, {
         leads: [lead(1, 9, { author: "u/a", postedAt: "2026-11-09" }), lead(2, 3)],
+        queriesRun: queries,
       });
       expect(outcome.accepted).toBe(true);
       expect(fake.query<{ author: string | null; posted_at: string | null }>("SELECT author, posted_at FROM leads ORDER BY position")).toEqual([
@@ -88,9 +85,9 @@ describe("SearchResultService: which result is accepted when", () => {
 
     it("accepts exactly 20 leads and refuses 21 with nothing written", async () => {
       await tools.submitProfile(bindingId, profile);
-      expect((await tools.submitLeads(bindingId, { leads: leadList(Array(20).fill(5)) })).accepted).toBe(true);
+      expect((await tools.submitLeads(bindingId, { leads: leadList(Array(20).fill(5)), queriesRun: queries })).accepted).toBe(true);
       expect(leadCount()).toBe(20);
-      expect(await tools.submitLeads(bindingId, { leads: leadList(Array(21).fill(5)) })).toEqual({
+      expect(await tools.submitLeads(bindingId, { leads: leadList(Array(21).fill(5)), queriesRun: queries })).toEqual({
         accepted: false,
         text: "At most 20 leads; you sent 21.",
       });
@@ -99,17 +96,17 @@ describe("SearchResultService: which result is accepted when", () => {
 
     it("refuses a duplicate url and names it", async () => {
       await tools.submitProfile(bindingId, profile);
-      const outcome = await tools.submitLeads(bindingId, { leads: [lead(1, 9), lead(2, 8), lead(1, 7)] });
+      const outcome = await tools.submitLeads(bindingId, { leads: [lead(1, 9), lead(2, 8), lead(1, 7)], queriesRun: queries });
       expect(outcome).toEqual({ accepted: false, text: `Duplicate url: ${lead(1, 9).url}` });
       expect(leadCount()).toBe(0);
     });
 
     it("replaces the list on a repeated call, and accepts an empty list", async () => {
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: leadList([9, 8]) });
-      await tools.submitLeads(bindingId, { leads: leadList([7]) });
+      await tools.submitLeads(bindingId, { leads: leadList([9, 8]), queriesRun: queries });
+      await tools.submitLeads(bindingId, { leads: leadList([7]), queriesRun: queries });
       expect(leadCount()).toBe(1);
-      await tools.submitLeads(bindingId, { leads: [] });
+      await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       expect(leadCount()).toBe(0);
     });
   });
@@ -117,10 +114,10 @@ describe("SearchResultService: which result is accepted when", () => {
   describe("submit_drafts", () => {
     const readyWith = async (scores: number[]) => {
       await tools.submitProfile(bindingId, profile);
-      await tools.submitLeads(bindingId, { leads: leadList(scores) });
+      await tools.submitLeads(bindingId, { leads: leadList(scores), queriesRun: queries });
       fake.calls.notifications.length = 0;
     };
-    const draftFor = (n: number) => ({ leadUrl: lead(n, 0).url, text: `draft ${n}` });
+    const draftFor = (n: number) => ({ leadUrl: lead(n, 0).url, text: `draft ${n} (disclosure: I work on Cal.com)` });
 
     it("refuses before the leads", async () => {
       await tools.submitProfile(bindingId, profile);
@@ -181,7 +178,7 @@ describe("SearchResultService: which result is accepted when", () => {
       await tools.submitDrafts(bindingId, { drafts: [draftFor(1)] });
       const refusal = { accepted: false, text: "This search is no longer running." };
       expect(await tools.submitProfile(bindingId, profile)).toEqual(refusal);
-      expect(await tools.submitLeads(bindingId, { leads: [] })).toEqual(refusal);
+      expect(await tools.submitLeads(bindingId, { leads: [], queriesRun: queries })).toEqual(refusal);
       expect(await tools.submitDrafts(bindingId, { drafts: [draftFor(1)] })).toEqual(refusal);
       expect(await tools.reportFailure(bindingId, { reason: "other", message: "late" })).toEqual(refusal);
       expect(state().status).toBe("done");

@@ -2,13 +2,26 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type {
-  ApplicationAgentBinding,
-  ApplicationAgentEventStreamObserver,
+import {
+  ApplicationConfigurationError,
+  type ApplicationAgentBinding,
+  type ApplicationAgentEventStreamObserver,
+  type ApplicationConfigurationSnapshot,
 } from "@autobyteus/application-backend-sdk";
 import type { LeadRadarContext } from "../../src/backend/domain/lead-radar-context.js";
 
 const MIGRATION = join(import.meta.dirname, "../../src/backend/migrations/001_create_lead_radar_tables.sql");
+
+/** The declared defaults, as the host gives them to a backend that has no saved settings. */
+export const DEFAULT_SNAPSHOT: ApplicationConfigurationSnapshot = {
+  values: {
+    disclosureName: null,
+    draftTone: "friendly",
+    platforms: ["reddit", "hackernews", "indiehackers", "stackoverflow", "x", "linkedin", "devto", "medium"],
+    maxLeads: 20,
+  },
+  secrets: { tavilyApiKey: "NOT_SET" },
+};
 
 export type FakeBindingStatus = ApplicationAgentBinding["status"];
 
@@ -41,6 +54,7 @@ export const createFakeAppContext = () => {
     subscribe: [] as string[],
     unsubscribe: [] as string[],
     notifications: [] as Array<{ topic: string; payload: unknown }>,
+    resolvedSecrets: [] as string[],
   };
   const behavior = {
     requireRunnableError: null as Error | null,
@@ -48,11 +62,26 @@ export const createFakeAppContext = () => {
     /** When startAgent throws, the framework may already have made the binding. */
     bindingBeforeStartAgentThrows: false,
     subscribeError: null as Error | null,
+    /** What `configuration.read()` returns; tests replace it to change the user's settings. */
+    snapshot: DEFAULT_SNAPSHOT as ApplicationConfigurationSnapshot,
+    /** What `configuration.resolveSecret("tavilyApiKey")` gives, or the error code it fails with. */
+    tavilyKey: "tvly-synthetic-key-000" as string | "NOT_SET" | "VAULT_UNAVAILABLE",
   };
   let bindingCounter = 0;
 
   const context: LeadRadarContext = {
     storage: { appDatabasePath } as LeadRadarContext["storage"],
+    configuration: {
+      read: async () => behavior.snapshot,
+      resolveSecret: async (key) => {
+        calls.resolvedSecrets.push(key);
+        if (behavior.tavilyKey === "NOT_SET" || behavior.tavilyKey === "VAULT_UNAVAILABLE") {
+          throw new ApplicationConfigurationError(behavior.tavilyKey, "The secret cannot be read.");
+        }
+        const value = behavior.tavilyKey;
+        return { reveal: () => value, toString: () => "<redacted-secret>", toJSON: () => "<redacted-secret>" };
+      },
+    },
     publishNotification: async (topic, payload) => {
       calls.notifications.push({ topic, payload });
     },

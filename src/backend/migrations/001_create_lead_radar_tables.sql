@@ -5,15 +5,22 @@ CREATE TABLE searches (
   created_at TEXT NOT NULL,
   finished_at TEXT,
   failure_kind TEXT CHECK (failure_kind IN (
-    'launch_failed', 'no_web_search', 'agent_reported', 'incomplete', 'run_failed', 'stopped', 'interrupted'
+    'launch_failed', 'no_web_search', 'agent_reported', 'incomplete', 'run_failed', 'stopped', 'interrupted',
+    'tavily_failed'
   )),
   failure_message TEXT,
+  draft_tone TEXT NOT NULL CHECK (draft_tone IN ('friendly', 'professional', 'short')),
+  disclosure_name TEXT,
+  platforms_json TEXT NOT NULL,
+  max_leads INTEGER NOT NULL CHECK (max_leads BETWEEN 1 AND 20),
+  search_mode TEXT NOT NULL CHECK (search_mode IN ('tavily', 'runtime')),
   product_name TEXT,
   summary TEXT,
   ideal_customer TEXT,
   problems_json TEXT,
   pain_phrases_json TEXT,
   leads_submitted_at TEXT,
+  queries_run_json TEXT,
   CHECK ((status = 'failed') = (failure_kind IS NOT NULL))
 );
 
@@ -31,6 +38,7 @@ CREATE TABLE leads (
   quote TEXT NOT NULL,
   score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 10),
   reason TEXT NOT NULL,
+  quote_check TEXT NOT NULL CHECK (quote_check IN ('verified', 'unverified', 'unchecked')),
   UNIQUE (search_id, url)
 );
 
@@ -42,3 +50,36 @@ CREATE TABLE drafts (
   decision TEXT NOT NULL CHECK (decision IN ('pending', 'approved', 'rejected')),
   decided_at TEXT
 );
+
+CREATE TABLE companies (
+  company_id TEXT PRIMARY KEY,
+  search_id TEXT NOT NULL REFERENCES searches (search_id),
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  website TEXT,
+  signal TEXT NOT NULL CHECK (signal IN ('hiring', 'launch', 'funding', 'other')),
+  reason TEXT NOT NULL,
+  source_url TEXT NOT NULL
+);
+
+CREATE INDEX idx_companies_search ON companies (search_id, position);
+
+CREATE TABLE tavily_queries (
+  tavily_query_id TEXT PRIMARY KEY,
+  search_id TEXT NOT NULL REFERENCES searches (search_id),
+  scope TEXT NOT NULL CHECK (scope IN ('posts', 'web')),
+  query TEXT NOT NULL,
+  ran_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_tavily_queries_search ON tavily_queries (search_id, scope);
+
+CREATE TABLE tavily_results (
+  tavily_query_id TEXT NOT NULL REFERENCES tavily_queries (tavily_query_id),
+  search_id TEXT NOT NULL REFERENCES searches (search_id),
+  url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+
+CREATE INDEX idx_tavily_results_search ON tavily_results (search_id);
