@@ -1,0 +1,346 @@
+/**
+ * Lead Radar in AutoByteus Studio's web frontend, in a real browser, against a real node.
+ *
+ * The node, the scripted model and the Tavily stand-in are the ones of `lead-radar.e2e.test.ts`. On top of them, the
+ * Studio web frontend (the AutoByteus worktree's own, `nuxt dev`) is served and a headless Chromium does what a user
+ * does: opens the application's setup page, edits its settings and sets the Tavily key, enters the application, starts
+ * a search, watches it run, reads the leads and drafts, decides on drafts, reads a search that found nothing and a search
+ * that failed. A web run proves the web boundary of these screens; it does not prove Electron shell behavior.
+ *
+ *   API-33 setup page and settings (AC-002, AC-013)      API-34 a search in the page, drafts and decisions (AC-006, AC-009, AC-013, AC-017)
+ *   API-35 nothing found, a failure, Stop (AC-008, AC-014)  API-36 what the browser saw never holds the key (AC-003)
+ *
+ * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
+ * AutoByteus worktree's `autobyteus-web`, with its dependencies installed). A Codex login is needed as for the other
+ * suite (see its header). Screenshots go to LEAD_RADAR_E2E_SHOTS when it is set.
+ * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<..> AUTOBYTEUS_WEB_DIR=<..> npx vitest run tests/e2e/lead-radar.ui.e2e.test.ts --no-watch
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { POSTS, quoteOf } from "./support/corpus.js";
+import {
+  PROFILE, after, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
+  type Environment, type Json,
+} from "./support/harness.js";
+import { answerFromCorpus } from "./support/tavily-stub.js";
+import { loadBrowser, reserveLoopbackPort, startStudioWeb, type StudioWeb } from "./support/studio-web.js";
+
+const webDir = process.env.AUTOBYTEUS_WEB_DIR;
+const shotsDir = process.env.LEAD_RADAR_E2E_SHOTS;
+const key = makeSyntheticKey();
+const DISCLOSURE = "disclosure: I'm Ryan and I work on Cal.com";
+const PLATFORM_LABELS = ["Reddit", "Hacker News", "Indie Hackers", "Stack Overflow", "X", "LinkedIn", "dev.to", "Medium"];
+
+let environment: Environment;
+let web: StudioWeb;
+let browser: Json;
+let context: Json;
+let page: Json;
+const consoleLines: string[] = [];
+const browserErrors: string[] = [];
+const requestsSeen: Array<{ method: string; url: string; body: string }> = [];
+const responsesSeen: Array<{ url: string; status: number; body: string }> = [];
+
+const testId = (id: string): string => `[data-testid="${id}"]`;
+const shot = async (name: string): Promise<void> => {
+  if (!shotsDir) return;
+  fs.mkdirSync(shotsDir, { recursive: true });
+  await page.screenshot({ path: path.join(shotsDir, name), fullPage: true });
+};
+const applicationUrl = (): string => `${web.url}/applications/${encodeURIComponent(environment.applicationId)}`;
+/** The application's own page: an iframe inside Studio's immersive view. */
+const app = (): Json => page.frameLocator("iframe").first();
+const enterApplication = async (): Promise<void> => {
+  await page.getByRole("button", { name: "Enter application" }).click();
+  await page.waitForSelector(testId("application-immersive-phase"), { timeout: 120_000 });
+  await app().locator("#target").waitFor({ timeout: 120_000 });
+};
+const openSetup = async (): Promise<void> => {
+  await page.goto(applicationUrl(), { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.waitForSelector(testId("application-configuration-section"), { timeout: 120_000 });
+};
+const startFromPage = async (target: string): Promise<void> => {
+  await app().locator("#target").fill(target);
+  await app().locator("#start-button").click();
+};
+/** Waits (through the application's own query, not the page) until `count` searches of this target have ended with this status. */
+const waitForEnded = async (target: string, status: string, count: number): Promise<void> => {
+  await waitFor(`${count} search(es) for "${target}" ended ${status}`, async () => {
+    const searches = (await environment.query("listSearches")) as Json[];
+    return searches.filter((search) => search.target === target && search.status === status).length >= count;
+  });
+};
+const text = async (locator: Json): Promise<string> => ((await locator.innerText()) as string).replace(/\s+/g, " ").trim();
+
+describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", () => {
+  beforeAll(async () => {
+    const port = await reserveLoopbackPort();
+    environment = await startEnvironment({ allowedOrigin: `http://127.0.0.1:${port}` });
+    web = await startStudioWeb(webDir!, port, environment.node.baseUrl);
+    const launched = loadBrowser(webDir!);
+    browser = await launched.chromium.launch({ headless: true, executablePath: launched.executablePath, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+    context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, locale: "en-US", timezoneId: "UTC" });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: web.url });
+    // The desktop's main process sends the node's credential with every request; the test stands in for it.
+    await context.setExtraHTTPHeaders({ authorization: `Bearer ${environment.node.credential}` });
+    // Studio's own page only: the application's iframe is sandboxed and has no storage.
+    await context.addInitScript(() => {
+      try {
+        localStorage.setItem("autobyteus.localization.preference-mode", "en");
+      } catch {
+        /* a sandboxed frame */
+      }
+    });
+    context.on("request", (request: Json) => requestsSeen.push({ method: request.method(), url: request.url(), body: request.postData() ?? "" }));
+    context.on("response", async (response: Json) => {
+      try {
+        responsesSeen.push({ url: response.url(), status: response.status(), body: await response.text() });
+      } catch {
+        /* a redirect or a stream has no body */
+      }
+    });
+    page = await context.newPage();
+    page.on("pageerror", (error: Error) => browserErrors.push(`pageerror: ${error.message}`));
+    page.on("console", (message: Json) => {
+      consoleLines.push(message.text());
+      if (message.type() === "error") browserErrors.push(`console: ${message.text()}`);
+    });
+  }, 900_000);
+
+  afterAll(async () => {
+    await browser?.close().catch(() => undefined);
+    await web?.stop();
+    await environment?.cleanup();
+  }, 180_000);
+
+  it("API-33: the setup page lists the slot and the five settings with their defaults; invalid edits are refused; saved edits, the key and Enter work", async () => {
+    await openSetup();
+    await shot("API-33-01-first-visit.png");
+
+    // The slot and the settings, in the declared order.
+    expect(await page.locator(testId("application-launch-setup-slot-header")).count()).toBe(1);
+    const keys = await page.$$eval('[data-testid^="application-configuration-field-"]', (nodes: Element[]) =>
+      nodes.map((node) => (node.getAttribute("data-testid") ?? "").replace("application-configuration-field-", "")));
+    expect(keys).toEqual(["disclosureName", "draftTone", "platforms", "maxLeads", "tavilyApiKey"]);
+
+    // Defaults: friendly, every site, 20 leads, no key. They are enough to enter.
+    expect(await page.inputValue("#application-configuration-draftTone")).toBe("friendly");
+    for (const label of PLATFORM_LABELS) expect(await page.getByLabel(label, { exact: true }).isChecked(), label).toBe(true);
+    expect(await page.inputValue("#application-configuration-maxLeads")).toBe("20");
+    expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Not set");
+    const enter = page.getByRole("button", { name: "Enter application" });
+    expect(await enter.isEnabled(), "the defaults allow entering").toBe(true);
+
+    // An out-of-range number is refused where it is typed, and cannot be saved.
+    const save = page.locator(testId("application-configuration-save"));
+    for (const bad of ["0", "21"]) {
+      await page.fill("#application-configuration-maxLeads", bad);
+      await page.locator(testId("application-configuration-issue-maxLeads")).waitFor({ state: "visible", timeout: 30_000 });
+      expect(await save.isDisabled(), `Save with ${bad}`).toBe(true);
+    }
+    await shot("API-33-02-invalid-number.png");
+
+    // Edits: the name, the tone, three sites, five leads and the key. Unsaved edits block Enter.
+    await page.fill("#application-configuration-maxLeads", "5");
+    await page.fill("#application-configuration-disclosureName", "Ryan");
+    await page.selectOption("#application-configuration-draftTone", "short");
+    for (const label of ["Stack Overflow", "X", "LinkedIn", "dev.to", "Medium"]) await page.getByLabel(label, { exact: true }).uncheck();
+    expect(await enter.isDisabled(), "unsaved edits block Enter").toBe(true);
+    await page.click(testId("application-configuration-secret-replace-tavilyApiKey"));
+    const secretInput = page.locator('input[type="password"]');
+    expect(await secretInput.count(), "one password input while the key is typed").toBe(1);
+    await secretInput.fill(key);
+    await shot("API-33-03-edited.png");
+    await save.click();
+    await waitFor("the key to show as Set", async () => ((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent()) ?? "").trim() === "Set");
+    await waitFor("Enter to open", async () => enter.isEnabled());
+    expect(await page.locator('input[type="password"]').count(), "the password field is gone after saving").toBe(0);
+    expect(await page.content(), "the page does not hold the key after saving").not.toContain(key);
+    await shot("API-33-04-saved.png");
+
+    // What the node stored is what the user edited, and the application reads the same.
+    const view = (await environment.node.rest("GET", `/applications/${encodeURIComponent(environment.applicationId)}/configuration`)).body as Json;
+    const state = (name: string): Json => view.fields.find((entry: Json) => entry.field.key === name).state;
+    expect(state("disclosureName").value).toBe("Ryan");
+    expect(state("draftTone").value).toBe("short");
+    expect(state("platforms").value).toEqual(["reddit", "hackernews", "indiehackers"]);
+    expect(state("maxLeads").value).toBe(5);
+    expect(state("tavilyApiKey")).toEqual({ kind: "SECRET", secretState: "SET" });
+    expect(await environment.query("getSettings")).toMatchObject({ draftTone: "short", disclosureName: "Ryan", maxLeads: 5, tavilyKey: "set", searchMode: "tavily" });
+
+    // A reload shows what was saved, the key only as Set.
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.waitForSelector(testId("application-configuration-section"), { timeout: 120_000 });
+    expect(await page.inputValue("#application-configuration-disclosureName")).toBe("Ryan");
+    expect(await page.inputValue("#application-configuration-maxLeads")).toBe("5");
+    expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Set");
+  }, 600_000);
+
+  it("API-34: a search in the page shows its progress, then checked leads, a company and drafts that follow the settings; decisions are saved", async () => {
+    environment.tavily.setBehavior(answerFromCorpus);
+    const profileGate = gate();
+    const finishGate = gate();
+    const leads = [
+      { url: POSTS.redditAsk.url, platform: "reddit", title: POSTS.redditAsk.title, quote: quoteOf(POSTS.redditAsk, 5, 12), reason: "Asks for exactly this", score: 9 },
+      { url: POSTS.redditPain.url, platform: "reddit", title: POSTS.redditPain.title, quote: "emails back and forth to agree one call is a nightmare", reason: "Describes the pain", score: 8 },
+      { url: POSTS.hnAsk.url, platform: "hackernews", title: POSTS.hnAsk.title, quote: quoteOf(POSTS.hnAsk, 4, 12), reason: "Wants self hosting", score: 7 },
+    ];
+    environment.model.setScript(playSteps([
+      heldBy(profileGate, callTool("submit_profile", PROFILE)),
+      after(300, callTool("search_tavily", { query: "scheduling tool double booking", scope: "posts" })),
+      heldBy(finishGate, callTool("submit_leads", { queriesRun: ["scheduling tool double booking"], leads })),
+      () => callTool("submit_companies", { companies: [{ name: "Northwind Studio", reason: "Hiring a customer success lead to own onboarding calls", signal: "hiring", sourceUrl: POSTS.companyHiring.url, website: "https://northwind.example" }] }),
+      () => callTool("submit_drafts", { drafts: leads.map((lead, index) => ({ leadUrl: lead.url, text: `Reply ${index + 1}. ${DISCLOSURE}` })) }),
+      () => closing,
+    ]));
+
+    await openSetup();
+    await enterApplication();
+    await shot("API-34-01-page-before-search.png");
+    const settingsLine = await text(app().locator("#settings"));
+    for (const part of ["Short drafts", "3 of 8 sites", "up to 5 leads", "Tavily search", "disclosure as Ryan"]) expect(settingsLine, part).toContain(part);
+    expect(settingsLine, "the key itself is never shown").not.toContain(key);
+
+    await startFromPage("cal.com");
+    // Progress: the running state and the stage are visible until the search is done (AC-009).
+    await app().locator(".progress-head").waitFor({ timeout: 60_000 });
+    expect(await text(app().locator(".stepper .step.active"))).toContain("Reading the product");
+    expect(await app().getByRole("button", { name: "Stop" }).isVisible()).toBe(true);
+    await shot("API-34-02-running-reading.png");
+    profileGate.release();
+    await app().locator(".stepper .step.active", { hasText: "Finding posts" }).waitFor({ timeout: 60_000 });
+    await shot("API-34-03-running-finding.png");
+    finishGate.release();
+    await app().locator(".pill-success", { hasText: "Done" }).first().waitFor({ timeout: 120_000 });
+    expect(await app().locator(".progress-head").count(), "no progress card once done").toBe(0);
+    await shot("API-34-04-done.png");
+
+    // The results: profile, leads best first with the quote label, the company, drafts.
+    expect(await text(app().locator(".detail-title"))).toBe("cal.com");
+    expect(await text(app().locator(".search-settings"))).toContain("Short drafts");
+    expect(await app().locator("h2", { hasText: "Cal.com" }).count()).toBeGreaterThan(0);
+    expect(await app().locator("article.lead").count()).toBe(3);
+    expect(await app().locator(".score").allInnerTexts()).toEqual(["9", "8", "7"]);
+    expect(await app().locator("[data-quote-check]").evaluateAll((nodes: Element[]) => nodes.map((node) => node.getAttribute("data-quote-check")))).toEqual(["verified", "unverified", "verified"]);
+    expect(await app().locator("article.lead a.lead-title").first().getAttribute("href")).toBe(POSTS.redditAsk.url);
+    expect(await app().locator("article.company").count()).toBe(1);
+    expect(await text(app().locator("article.company"))).toContain("Northwind Studio");
+    expect(await app().locator("article.draft").count()).toBe(3);
+    for (const draft of await app().locator(".draft-text").allInnerTexts()) expect(draft).toContain("disclosure:");
+    expect(await text(app().locator(".draft-list").locator("xpath=..").locator(".section-head"))).toContain("0 of 3 approved · nothing is sent or posted by Lead Radar");
+
+    // Decisions: approve one, edit and approve one, reject one, copy one.
+    const drafts = app().locator("article.draft");
+    await drafts.nth(0).getByRole("button", { name: "Approve" }).click();
+    await drafts.nth(0).locator(".pill-success", { hasText: "Approved" }).waitFor();
+    await drafts.nth(1).getByRole("button", { name: "Edit" }).click();
+    await drafts.nth(1).getByLabel("Edit the draft").fill(`Edited reply. ${DISCLOSURE}`);
+    await drafts.nth(1).getByRole("button", { name: "Save" }).click();
+    await drafts.nth(1).locator(".pill-muted", { hasText: "Edited" }).waitFor();
+    await drafts.nth(1).getByRole("button", { name: "Approve" }).click();
+    await drafts.nth(2).getByRole("button", { name: "Reject" }).click();
+    await drafts.nth(2).locator(".pill-danger", { hasText: "Rejected" }).waitFor();
+    await drafts.nth(1).getByRole("button", { name: "Copy" }).click();
+    await app().locator("#toast", { hasText: "Copied to the clipboard" }).waitFor({ timeout: 10_000 });
+    expect(await page.evaluate(() => navigator.clipboard.readText()), "the copied text is the edited draft").toBe(`Edited reply. ${DISCLOSURE}`);
+    await shot("API-34-05-decisions.png");
+
+    // Saved: after a reload of the whole page the states are the same.
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.waitForSelector(testId("application-pre-entry-gate"), { timeout: 120_000 }).catch(() => undefined);
+    if (await page.getByRole("button", { name: "Enter application" }).count()) await enterApplication();
+    await app().locator("article.draft").first().waitFor({ timeout: 60_000 });
+    const reloaded = app().locator("article.draft");
+    expect(await reloaded.nth(0).locator(".pill-success", { hasText: "Approved" }).count()).toBe(1);
+    expect(await reloaded.nth(1).locator(".pill-success", { hasText: "Approved" }).count()).toBe(1);
+    expect(await text(reloaded.nth(1).locator(".draft-text"))).toBe(`Edited reply. ${DISCLOSURE}`);
+    expect(await reloaded.nth(2).locator(".pill-danger", { hasText: "Rejected" }).count()).toBe(1);
+    // Nothing was sent anywhere: the agent used only Lead Radar's tools (no posting tool exists in its tool list).
+    expect(environment.model.requests.at(-1)!.toolNames.filter((name) => /post|send|reply|tweet|comment/i.test(name))).toEqual([]);
+  }, 900_000);
+
+  it("API-35: a search that found nothing shows the queries tried and Run again; a Tavily failure and Stop show their cause and what to do", async () => {
+    environment.tavily.setBehavior((call) => ({ status: 200, body: { query: call.body.query, results: [] } }));
+    environment.model.setScript(playSteps([
+      () => callTool("submit_profile", PROFILE),
+      () => callTool("search_tavily", { query: "nothing matches this", scope: "posts" }),
+      () => callTool("submit_leads", { leads: [], queriesRun: ["nothing matches this", "nor this"] }),
+      () => callTool("submit_drafts", { drafts: [] }),
+      () => closing,
+    ]));
+    await startFromPage("a product nobody posts about");
+    await waitForEnded("a product nobody posts about", "done", 1);
+    await app().locator(".nothing-found").waitFor({ timeout: 60_000 });
+    expect(await text(app().locator(".nothing-found"))).toContain("No public posts found for this target.");
+    expect(await app().locator(".queries li").allInnerTexts()).toEqual(["nothing matches this", "nor this"]);
+    await shot("API-35-01-nothing-found.png");
+    const before = await app().locator(".history-item").count();
+    await app().getByRole("button", { name: "Run again" }).click();
+    await waitFor("a second search in the list", async () => (await app().locator(".history-item").count()) === before + 1);
+    // Wait for this search itself, not for any "Done" pill: the history already holds finished searches.
+    await waitForEnded("a product nobody posts about", "done", 2);
+
+    // A refused key: the cause and the fix, no raw upstream text, and the page stays usable.
+    environment.tavily.setBehavior(() => ({ status: 401, body: { detail: { error: "UPSTREAM-TEXT-MUST-NOT-SHOW" } } }));
+    environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), () => callTool("search_tavily", { query: "q", scope: "posts" }), () => closing]));
+    await startFromPage("tavily refuses the key");
+    await waitForEnded("tavily refuses the key", "failed", 1);
+    // The alert of an earlier failed search may still be on the page: wait for this search's own.
+    await app().locator(".alert", { hasText: "The Tavily search stopped this search" }).waitFor({ timeout: 60_000 });
+    const alert = await text(app().locator(".alert"));
+    expect(alert).toContain("The Tavily search stopped this search");
+    expect(alert).toContain("Check your Tavily key and credits in Lead Radar's Configure settings");
+    expect(alert).toContain("Tavily refused your API key.");
+    expect(alert).not.toContain("UPSTREAM-TEXT-MUST-NOT-SHOW");
+    expect(alert).not.toMatch(/\bat \S+\.(ts|js):\d+/);
+    expect(await app().locator("#start-button").isEnabled(), "the page stays usable").toBe(true);
+    await shot("API-35-02-tavily-failure.png");
+
+    // Stop: the search ends as stopped, with its message.
+    const held = gate();
+    environment.tavily.setBehavior(answerFromCorpus);
+    environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
+    await startFromPage("stop this one");
+    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
+    await app().getByRole("button", { name: "Stop" }).click();
+    await app().locator(".alert").filter({ hasText: "The search was stopped" }).waitFor({ timeout: 60_000 });
+    expect(await text(app().locator(".alert"))).toContain("Start it again when you are ready.");
+    held.release();
+    await shot("API-35-03-stopped.png");
+  }, 900_000);
+
+  it("API-36: nothing the browser saw or stored holds the key, and the page's browser errors are none", async () => {
+    await sleep(500);
+    const dom = (await page.content()) as string;
+    const frameDom = (await app().locator("body").innerHTML()) as string;
+    const storage = (await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))) as string;
+    expect(dom.includes(key)).toBe(false);
+    expect(frameDom.includes(key)).toBe(false);
+    expect(storage.includes(key)).toBe(false);
+    expect(consoleLines.filter((line) => line.includes(key))).toEqual([]);
+    // The one place the key legitimately appears in a request is where the user sends it: the settings PUT.
+    const carrying = requestsSeen.filter((request) => request.body.includes(key));
+    expect(carrying.length).toBeGreaterThan(0);
+    for (const request of carrying) {
+      expect(request.method).toBe("PUT");
+      expect(request.url.endsWith("/configuration")).toBe(true);
+    }
+    expect(responsesSeen.filter((response) => response.body.includes(key)).map((response) => response.url)).toEqual([]);
+    expect(filesHolding([environment.packageRoot, ...environment.roots()], key)).toEqual([]);
+    for (const request of environment.model.requests) expect(request.body.includes(key) || request.headers.includes(key)).toBe(false);
+    expect(environment.tavily.calls.every((call) => call.authorization === `Bearer ${key}`)).toBe(true);
+    // Responses with an error status: the node's own refusals "database is locked" (its storage check does not wait for
+    // a writer, follow-up FU-005) are counted and reported; any other error status is a failure.
+    const refusals = responsesSeen.filter((response) => response.status === 500 && /database is locked/.test(response.body));
+    const other = responsesSeen.filter((response) => response.status >= 400 && !refusals.includes(response) && !/favicon/.test(response.url));
+    console.log(`API-36: ${responsesSeen.length} responses, ${refusals.length} refused by the node itself with "database is locked" (FU-005), ${other.length} other errors`);
+    expect(other.map((response) => `${response.status} ${response.url}`)).toEqual([]);
+    // Browser errors: none from the application's page. Two kinds come from outside it and are listed, not failed:
+    // the node's refusals above (the browser logs each as a failed resource) and Studio's own runtime-availability call.
+    const outsideTheApplication = (entry: string): boolean =>
+      /Failed to load resource: the server responded with a status of 500/.test(entry) || /Failed to fetch runtime availabilities/.test(entry) || /favicon/.test(entry);
+    console.log("API-36 browser errors listed (outside the application):", JSON.stringify(browserErrors.filter(outsideTheApplication)));
+    expect(browserErrors.filter((entry) => !outsideTheApplication(entry))).toEqual([]);
+  }, 120_000);
+});
