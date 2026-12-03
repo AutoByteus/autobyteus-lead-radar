@@ -86,6 +86,10 @@ The app's words, used the same in code, tables, tools and UI.
 - **Platform list.** `src/backend/domain/platforms.ts` is the only list of the
   sites to search and their domains. The manifest's `platforms` options must
   equal it; a unit test checks this.
+- **A busy database waits.** Every connection to `app.sqlite` sets a busy
+  timeout, and a transaction that writes takes the write lock first. The
+  AutoByteus node itself reads the database on every backend call, so a
+  connection that fails at once on `SQLITE_BUSY` breaks calls at random.
 - **Schema changes.** The schema lives in numbered SQL files in
   `src/backend/migrations/`. Once a version is released, change the schema only
   with a new numbered file; never edit a released one.
