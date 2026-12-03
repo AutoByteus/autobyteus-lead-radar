@@ -1,0 +1,178 @@
+// The result cards of a search: profile, leads with their quote labels, companies, the queries tried and the drafts.
+import type { SearchDetail } from "./view-model.js";
+import type { Actions, DetailUi } from "./view-model.js";
+import { h, safeUrl } from "./dom.js";
+
+type Lead = SearchDetail["leads"][number];
+
+export const profileCard = (profile: NonNullable<SearchDetail["profile"]>): HTMLElement =>
+  h(
+    "section",
+    { class: "card" },
+    h("div", { class: "section-head" }, h("h2", {}, profile.productName)),
+    h("p", { class: "profile-summary" }, profile.summary),
+    h(
+      "div",
+      { class: "profile-grid" },
+      h("div", {}, h("h3", {}, "Problems it solves"), h("ul", {}, profile.problems.map((problem) => h("li", {}, problem)))),
+      h(
+        "div",
+        {},
+        h("h3", {}, "Ideal customer"),
+        h("p", {}, profile.idealCustomer),
+        h("h3", {}, "How people describe the pain"),
+        h("div", { class: "pills" }, profile.painPhrases.map((phrase) => h("span", { class: "pill pill-accent" }, phrase))),
+      ),
+    ),
+  );
+
+/** What the quote's check says to the user (REQ-006, REQ-015). */
+const QUOTE_LABELS: Record<Lead["quoteCheck"], { tone: string; text: string }> = {
+  verified: { tone: "pill-success", text: "Quote found in the text the search returned. Still open the source before you use it." },
+  unverified: { tone: "pill-warning", text: "Quote not found in the text the search returned. Check it at the source before you use it." },
+  unchecked: { tone: "pill-muted", text: "Quote taken from the web search. Confirm it at the source before you use it." },
+};
+
+const leadCard = (lead: Lead): HTMLElement => {
+  const tone = lead.score >= 8 ? "high" : lead.score >= 5 ? "mid" : "low";
+  const label = QUOTE_LABELS[lead.quoteCheck];
+  return h(
+    "article",
+    { class: "lead" },
+    h("div", {}, h("span", { class: `score score-${tone}`, title: "Fit score, 0 to 10" }, lead.score)),
+    h(
+      "div",
+      {},
+      h(
+        "div",
+        { class: "lead-top" },
+        h("span", { class: "pill pill-platform" }, lead.platform),
+        lead.author && h("span", { class: "muted" }, lead.author),
+        lead.postedAt && h("span", { class: "muted" }, lead.postedAt),
+      ),
+      h("a", { class: "lead-title", href: safeUrl(lead.url), target: "_blank", rel: "noopener noreferrer" }, lead.title),
+      h("p", { class: "lead-reason" }, lead.reason),
+      h("blockquote", {}, `“${lead.quote}”`),
+      h("span", { class: `pill ${label.tone} quote-label`, "data-quote-check": lead.quoteCheck }, label.text),
+    ),
+  );
+};
+
+/** With no leads, the user sees which searches were run, and can run the target again (REQ-012). */
+const nothingFound = (search: SearchDetail, actions: Actions): HTMLElement =>
+  h(
+    "div",
+    { class: "nothing-found" },
+    h("p", { class: "empty" }, "No public posts found for this target."),
+    search.queriesRun && search.queriesRun.length > 0 &&
+      h("div", {}, h("h3", {}, "Queries tried"), h("ul", { class: "queries" }, search.queriesRun.map((query) => h("li", {}, query)))),
+    h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.runAgain(search.target) }, "Run again"),
+  );
+
+export const leadsCard = (search: SearchDetail, actions: Actions): HTMLElement =>
+  h(
+    "section",
+    { class: "card" },
+    h("div", { class: "section-head" }, h("h2", {}, "Leads"), h("span", { class: "muted" }, `${search.leads.length} found, best first`)),
+    search.leads.length === 0 ? nothingFound(search, actions) : h("div", { class: "lead-list" }, search.leads.map(leadCard)),
+  );
+
+const SIGNAL_LABELS: Record<SearchDetail["companies"][number]["signal"], string> = {
+  hiring: "Hiring",
+  launch: "Launch",
+  funding: "Funding",
+  other: "Other signal",
+};
+
+export const companiesCard = (companies: SearchDetail["companies"]): HTMLElement | null =>
+  companies.length === 0
+    ? null
+    : h(
+        "section",
+        { class: "card" },
+        h("div", { class: "section-head" }, h("h2", {}, "Target companies"), h("span", { class: "muted" }, "Companies showing a buying signal")),
+        h(
+          "div",
+          { class: "company-list" },
+          companies.map((company) =>
+            h(
+              "article",
+              { class: "company" },
+              h(
+                "div",
+                { class: "lead-top" },
+                h("span", { class: "pill pill-accent" }, SIGNAL_LABELS[company.signal]),
+                company.website
+                  ? h("a", { class: "lead-title", href: safeUrl(company.website), target: "_blank", rel: "noopener noreferrer" }, company.name)
+                  : h("strong", {}, company.name),
+              ),
+              h("p", { class: "lead-reason" }, company.reason),
+              h("a", { href: safeUrl(company.sourceUrl), target: "_blank", rel: "noopener noreferrer", class: "source-link" }, "Source"),
+            ),
+          ),
+        ),
+      );
+
+const draftCard = (lead: Lead & { draft: NonNullable<Lead["draft"]> }, ui: DetailUi, actions: Actions): HTMLElement => {
+  const { draft } = lead;
+  const shownText = draft.editedText ?? draft.text;
+  const editing = ui.editingDraftId === draft.draftId;
+  const decisionButton = (decision: "approved" | "rejected", label: string) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `btn btn-secondary btn-${decision === "approved" ? "approve" : "reject"}${draft.decision === decision ? " active" : ""}`,
+        "aria-pressed": String(draft.decision === decision),
+        onclick: () => actions.setDraftDecision(draft.draftId, draft.decision === decision ? "pending" : decision),
+      },
+      label,
+    );
+  return h(
+    "article",
+    { class: `draft ${draft.decision}` },
+    h("div", { class: "draft-context" }, `Reply to: ${lead.title} (${lead.platform})`),
+    editing
+      ? h("textarea", { "aria-label": "Edit the draft", oninput: (event) => actions.editTextChanged((event.target as HTMLTextAreaElement).value) }, ui.editText)
+      : h("div", { class: "draft-text" }, shownText),
+    h(
+      "div",
+      { class: "draft-status" },
+      draft.decision === "approved" && h("span", { class: "pill pill-success" }, "Approved"),
+      draft.decision === "rejected" && h("span", { class: "pill pill-danger" }, "Rejected"),
+      draft.editedText !== null && h("span", { class: "pill pill-muted" }, "Edited"),
+    ),
+    h(
+      "div",
+      { class: "draft-actions" },
+      editing
+        ? [
+            h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.saveEdit(draft.draftId) }, "Save"),
+            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.cancelEdit() }, "Cancel"),
+          ]
+        : [
+            decisionButton("approved", "Approve"),
+            decisionButton("rejected", "Reject"),
+            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.startEdit(draft.draftId, shownText) }, "Edit"),
+            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.copy(shownText) }, "Copy"),
+          ],
+    ),
+  );
+};
+
+export const draftsCard = (search: SearchDetail, ui: DetailUi, actions: Actions): HTMLElement | null => {
+  const withDrafts = search.leads.filter((lead): lead is Lead & { draft: NonNullable<Lead["draft"]> } => lead.draft !== null);
+  if (withDrafts.length === 0) return null;
+  const approved = withDrafts.filter((lead) => lead.draft.decision === "approved").length;
+  return h(
+    "section",
+    { class: "card" },
+    h(
+      "div",
+      { class: "section-head" },
+      h("h2", {}, "Reply drafts"),
+      h("span", { class: "muted" }, `${approved} of ${withDrafts.length} approved · nothing is sent or posted by Lead Radar`),
+    ),
+    h("div", { class: "draft-list" }, withDrafts.map((lead) => draftCard(lead, ui, actions))),
+  );
+};

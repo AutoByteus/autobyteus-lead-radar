@@ -1,97 +1,89 @@
-import { startApplication } from "@autobyteus/application-frontend-sdk";
-import { renderDetail, renderHistory, updateTimer } from "./lead-radar-renderer.js";
+import { startApplication, type ApplicationBootstrappedContext } from "@autobyteus/application-frontend-sdk";
+import { renderDetail, renderHistory, renderSettingsLine, updateTimer } from "./lead-radar-renderer.js";
+import type { Actions, SearchDetail, SearchListItem, SettingsSummary } from "./view-model.js";
 
 const SEARCH_CHANGED_TOPIC = "search-changed";
+const TOAST_MILLISECONDS = 2500;
 
-const mountLeadRadar = ({ applicationClient, rootElement }) => {
+const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrappedContext): void => {
   const { backend, notifications } = applicationClient;
   // The SDK's startup screen owns the root element until it is bootstrapped, so the page is built now.
-  rootElement.replaceChildren(document.getElementById("lead-radar-shell").content.cloneNode(true));
+  const shell = document.getElementById("lead-radar-shell") as HTMLTemplateElement;
+  rootElement.replaceChildren(shell.content.cloneNode(true));
+  const find = <T extends HTMLElement>(selector: string): T => rootElement.querySelector(selector) as T;
   const elements = {
-    form: rootElement.querySelector("#search-form"),
-    target: rootElement.querySelector("#target"),
-    startButton: rootElement.querySelector("#start-button"),
-    formError: rootElement.querySelector("#form-error"),
-    history: rootElement.querySelector("#history"),
-    detail: rootElement.querySelector("#detail"),
-    toast: rootElement.querySelector("#toast"),
+    form: find<HTMLFormElement>("#search-form"),
+    target: find<HTMLInputElement>("#target"),
+    startButton: find<HTMLButtonElement>("#start-button"),
+    formError: find("#form-error"),
+    settings: find("#settings"),
+    history: find("#history"),
+    detail: find("#detail"),
+    toast: find("#toast"),
   };
-  const state = { searches: [], selectedSearchId: null, detail: null, editingDraftId: null, editText: "" };
-  let toastTimer = null;
+  const state = {
+    settings: null as SettingsSummary | null,
+    searches: [] as SearchListItem[],
+    selectedSearchId: null as string | null,
+    detail: null as SearchDetail | null,
+    editingDraftId: null as string | null,
+    editText: "",
+  };
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const errorText = (error) => (error instanceof Error ? error.message : String(error));
+  const query = <T>(name: string, input?: unknown): Promise<T> => backend.query(name, input) as Promise<T>;
+  const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-  const showToast = (message) => {
+  const showToast = (message: string): void => {
     elements.toast.textContent = message;
     elements.toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { elements.toast.hidden = true; }, 2500);
+    toastTimer = setTimeout(() => { elements.toast.hidden = true; }, TOAST_MILLISECONDS);
   };
 
-  const showFormError = (message) => {
+  const showFormError = (message: string | null): void => {
     elements.formError.textContent = message ?? "";
     elements.formError.hidden = !message;
   };
 
-  const renderAll = () => {
-    renderHistory(elements.history, state.searches, state.selectedSearchId, select);
+  const drawDetail = (): void =>
     renderDetail(elements.detail, state.detail, { editingDraftId: state.editingDraftId, editText: state.editText, now: Date.now() }, actions);
+  const drawHistory = (): void => renderHistory(elements.history, state.searches, state.selectedSearchId, select);
+
+  // The host does not tell the page when settings are saved, so the page asks again (see the design: FW-015).
+  const refreshSettings = async (): Promise<void> => {
+    state.settings = await query<SettingsSummary>("getSettings");
+    renderSettingsLine(elements.settings, state.settings);
   };
 
-  const refreshList = async () => {
-    state.searches = await backend.query("listSearches");
-    renderHistory(elements.history, state.searches, state.selectedSearchId, select);
+  const refreshList = async (): Promise<void> => {
+    state.searches = await query<SearchListItem[]>("listSearches");
+    drawHistory();
   };
 
-  const refreshDetail = async () => {
+  const refreshDetail = async (): Promise<void> => {
     if (!state.selectedSearchId) return;
     const requested = state.selectedSearchId;
-    const detail = await backend.query("getSearch", { searchId: requested });
+    const detail = await query<SearchDetail>("getSearch", { searchId: requested });
     if (requested !== state.selectedSearchId) return;
     state.detail = detail;
-    renderDetail(elements.detail, state.detail, { editingDraftId: state.editingDraftId, editText: state.editText, now: Date.now() }, actions);
+    drawDetail();
   };
 
-  const select = async (searchId) => {
+  const select = async (searchId: string): Promise<void> => {
     state.selectedSearchId = searchId;
     state.editingDraftId = null;
     state.detail = null;
-    renderAll();
+    drawHistory();
+    drawDetail();
     await refreshDetail();
-    renderHistory(elements.history, state.searches, state.selectedSearchId, select);
   };
 
   // The one place a failed backend call becomes visible: a toast, so the page stays usable.
-  const guarded = (work) => work().catch((error) => showToast(errorText(error)));
-
-  const actions = {
-    stopSearch: (searchId) => guarded(() => backend.command("stopSearch", { searchId })),
-    setDraftDecision: (draftId, decision) => guarded(() => backend.command("setDraftDecision", { draftId, decision })),
-    startEdit: (draftId, text) => {
-      state.editingDraftId = draftId;
-      state.editText = text;
-      renderDetail(elements.detail, state.detail, { editingDraftId: draftId, editText: text, now: Date.now() }, actions);
-    },
-    editTextChanged: (text) => { state.editText = text; },
-    cancelEdit: () => {
-      state.editingDraftId = null;
-      renderDetail(elements.detail, state.detail, { editingDraftId: null, editText: "", now: Date.now() }, actions);
-    },
-    saveEdit: (draftId) =>
-      guarded(async () => {
-        await backend.command("saveDraftEdit", { draftId, text: state.editText });
-        state.editingDraftId = null;
-        await refreshDetail();
-      }),
-    copy: (text) =>
-      guarded(async () => {
-        await copyToClipboard(text);
-        showToast("Copied to the clipboard");
-      }),
-  };
+  const guarded = (work: () => Promise<unknown>): Promise<void> => work().then(() => undefined, (error) => showToast(errorText(error)));
 
   // The page is an iframe, where the async clipboard API can be refused by the browser's permissions policy.
-  const copyToClipboard = async (text) => {
+  const copyToClipboard = async (text: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text);
       return;
@@ -109,40 +101,84 @@ const mountLeadRadar = ({ applicationClient, rootElement }) => {
     }
   };
 
+  /** Starts a search for a target; a refusal stays in the form, where the user can act on it. */
+  const startSearch = async (target: string): Promise<void> => {
+    showFormError(null);
+    elements.startButton.disabled = true;
+    try {
+      await refreshSettings();
+      const { searchId } = (await backend.command("startSearch", { target })) as { searchId: string };
+      elements.target.value = "";
+      await refreshList();
+      await select(searchId);
+    } catch (error) {
+      showFormError(errorText(error));
+    } finally {
+      elements.startButton.disabled = false;
+    }
+  };
+
+  const actions: Actions = {
+    stopSearch: (searchId) => void guarded(() => backend.command("stopSearch", { searchId })),
+    runAgain: (target) => {
+      elements.target.value = target;
+      void startSearch(target);
+    },
+    setDraftDecision: (draftId, decision) => void guarded(() => backend.command("setDraftDecision", { draftId, decision })),
+    startEdit: (draftId, text) => {
+      state.editingDraftId = draftId;
+      state.editText = text;
+      drawDetail();
+    },
+    editTextChanged: (text) => { state.editText = text; },
+    cancelEdit: () => {
+      state.editingDraftId = null;
+      state.editText = "";
+      drawDetail();
+    },
+    saveEdit: (draftId) =>
+      void guarded(async () => {
+        await backend.command("saveDraftEdit", { draftId, text: state.editText });
+        state.editingDraftId = null;
+        await refreshDetail();
+      }),
+    copy: (text) =>
+      void guarded(async () => {
+        await copyToClipboard(text);
+        showToast("Copied to the clipboard");
+      }),
+  };
+
   elements.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const target = elements.target.value.trim();
     if (!target) {
-      showFormError("Enter a company website or a product name.");
+      showFormError("Type a website or product name, up to 300 characters.");
       return;
     }
-    showFormError(null);
-    elements.startButton.disabled = true;
-    backend
-      .command("startSearch", { target })
-      .then(async ({ searchId }) => {
-        elements.target.value = "";
-        await refreshList();
-        await select(searchId);
-      })
-      .catch((error) => showFormError(errorText(error)))
-      .finally(() => { elements.startButton.disabled = false; });
+    void startSearch(target);
   });
 
   notifications.subscribe((message) => {
     if (message.topic !== SEARCH_CHANGED_TOPIC) return;
-    guarded(async () => {
+    const changed = (message.payload as { searchId?: string } | null)?.searchId;
+    void guarded(async () => {
       await refreshList();
-      if (message.payload?.searchId === state.selectedSearchId) await refreshDetail();
+      if (changed === state.selectedSearchId) await refreshDetail();
     });
   });
 
+  window.addEventListener("focus", () => void guarded(refreshSettings));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void guarded(refreshSettings);
+  });
   setInterval(() => updateTimer(elements.detail, state.detail?.status === "running" ? state.detail : null, Date.now()), 1000);
 
-  guarded(async () => {
-    await refreshList();
-    if (state.searches.length > 0) await select(state.searches[0].searchId);
-    else renderAll();
+  void guarded(async () => {
+    await Promise.all([refreshSettings(), refreshList()]);
+    const [latest] = state.searches;
+    if (latest) await select(latest.searchId);
+    else drawDetail();
   });
 };
 

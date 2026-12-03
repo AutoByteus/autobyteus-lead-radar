@@ -1,7 +1,9 @@
 {
   "toolNames": [
     "submit_profile",
+    "search_tavily",
     "submit_leads",
+    "submit_companies",
     "submit_drafts",
     "report_search_failure",
     "search_web",

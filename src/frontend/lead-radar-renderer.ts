@@ -1,36 +1,26 @@
-// Rendering only: turns the backend's search list and detail into DOM. Every text that came from the user or the
-// agent is set as text (never as HTML).
+// Rendering only: turns the backend's settings, search list and detail into DOM.
+import { PLATFORMS } from "../backend/domain/platforms.js";
+import { formatDate, formatDuration, h } from "./dom.js";
+import { companiesCard, draftsCard, leadsCard, profileCard } from "./results-renderer.js";
+import type { Actions, DetailUi, SearchDetail, SearchListItem, SettingsSummary } from "./view-model.js";
 
-const h = (tag, attrs = {}, ...children) => {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) {
-    if (value === false || value === null || value === undefined) continue;
-    if (name === "class") element.className = value;
-    else if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
-    else element.setAttribute(name, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child === null || child === undefined || child === false) continue;
-    element.append(typeof child === "object" ? child : document.createTextNode(String(child)));
-  }
-  return element;
-};
-
-const STAGES = [
+const STAGES: Array<{ key: SearchDetail["stage"]; label: string }> = [
   { key: "reading_product", label: "Reading the product" },
   { key: "finding_posts", label: "Finding posts" },
   { key: "writing_drafts", label: "Writing drafts" },
 ];
 
+type Failure = { title: string; fix: string };
+
 /** What the user sees per failure kind: a title, and what to do about it (REQ-008). */
-const FAILURES = {
+const FAILURES: Record<NonNullable<SearchDetail["failureKind"]>, Failure> = {
   launch_failed: {
     title: "Lead Radar could not start the agent",
     fix: "Open the Lead Finder setup and check the runtime: sign in to Codex or Claude, or add your key in AutoByteus Settings for an API-key model. Then start the search again.",
   },
   no_web_search: {
     title: "The chosen runtime has no web search",
-    fix: "Choose Codex or Claude in the Lead Finder setup. For an API-key model, add a search provider (Serper, SerpAPI or Vertex AI Search) in AutoByteus Settings.",
+    fix: "Choose Codex or Claude in the Lead Finder setup, add a search provider (Serper, SerpAPI or Vertex AI Search) in AutoByteus Settings, or add a Tavily API key in Lead Radar's Configure settings.",
   },
   agent_reported: {
     title: "The agent could not complete the search",
@@ -52,26 +42,70 @@ const FAILURES = {
     title: "The search was interrupted",
     fix: "AutoByteus or the Lead Radar app restarted while it ran. Start the search again.",
   },
+  tavily_failed: {
+    title: "The Tavily search stopped this search",
+    fix: "Check your Tavily key and credits in Lead Radar's Configure settings, or remove the key to use your runtime's own web search. Then start the search again.",
+  },
 };
 
-const formatDuration = (milliseconds) => {
-  const seconds = Math.max(0, Math.round(milliseconds / 1000));
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
-};
-
-const formatDate = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-
-const elapsedOf = (search, now) => formatDuration((search.finishedAt ? Date.parse(search.finishedAt) : now) - Date.parse(search.createdAt));
+const elapsedOf = (search: Pick<SearchDetail, "createdAt" | "finishedAt">, now: number): string =>
+  formatDuration((search.finishedAt ? Date.parse(search.finishedAt) : now) - Date.parse(search.createdAt));
 
 const STATUS_PILLS = {
   running: { label: "Running", tone: "accent" },
   done: { label: "Done", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
+} as const;
+
+const statusPill = (status: SearchDetail["status"]): HTMLElement =>
+  h("span", { class: `pill pill-${STATUS_PILLS[status].tone}` }, STATUS_PILLS[status].label);
+
+const TONE_LABELS = { friendly: "Friendly tone", professional: "Professional tone", short: "Short drafts" };
+
+const platformLabels = (platforms: readonly string[]): string =>
+  PLATFORMS.filter((platform) => platforms.includes(platform.value)).map((platform) => platform.label).join(", ");
+
+const searchWayLabel = (mode: "tavily" | "runtime"): string =>
+  mode === "tavily" ? "Tavily search" : "your runtime's web search";
+
+/** What a new search would use (REQ-012). The key is never shown, only whether it is set. */
+export const renderSettingsLine = (container: HTMLElement, settings: SettingsSummary | null): void => {
+  if (settings === null) {
+    container.replaceChildren();
+    return;
+  }
+  const problem =
+    settings.platforms.length === 0
+      ? "Choose at least one site in Lead Radar's Configure settings before you search."
+      : settings.searchMode === null
+        ? "Lead Radar cannot read your Tavily key right now. Try again, or remove the key in the Configure settings."
+        : null;
+  const lines = [
+    h(
+      "p",
+      { class: "settings-line" },
+      h("strong", {}, "New searches use: "),
+      [
+        settings.draftTone ? TONE_LABELS[settings.draftTone] : "tone not set",
+        `${settings.platforms.length} of ${PLATFORMS.length} sites`,
+        settings.maxLeads === null ? "leads limit not set" : `up to ${settings.maxLeads} leads`,
+        settings.searchMode === null ? "Tavily key unreadable" : searchWayLabel(settings.searchMode),
+        settings.disclosureName ? `disclosure as ${settings.disclosureName}` : "disclosure without your name",
+      ].join(" · "),
+      " ",
+      h("span", { class: "muted" }, "Change them in the Configure panel."),
+    ),
+    problem ? h("p", { class: "settings-problem", role: "status" }, problem) : null,
+  ];
+  container.replaceChildren(...lines.filter((line): line is HTMLElement => line !== null));
 };
 
-const statusPill = (status) => h("span", { class: `pill pill-${STATUS_PILLS[status].tone}` }, STATUS_PILLS[status].label);
-
-export const renderHistory = (container, searches, selectedSearchId, onSelect) => {
+export const renderHistory = (
+  container: HTMLElement,
+  searches: readonly SearchListItem[],
+  selectedSearchId: string | null,
+  onSelect: (searchId: string) => void,
+): void => {
   if (searches.length === 0) {
     container.replaceChildren(h("p", { class: "muted" }, "No searches yet."));
     return;
@@ -98,15 +132,14 @@ export const renderHistory = (container, searches, selectedSearchId, onSelect) =
   );
 };
 
-const stepper = (search) => {
+const stepper = (search: SearchDetail): HTMLElement => {
   const reached = STAGES.findIndex((stage) => stage.key === search.stage);
   return h(
     "ol",
     { class: "stepper" },
     STAGES.map((stage, index) => {
       let state = "";
-      if (search.status === "done") state = "done";
-      else if (index < reached) state = "done";
+      if (search.status === "done" || index < reached) state = "done";
       else if (index === reached) state = search.status === "failed" ? "failed" : "active";
       const mark = state === "done" ? "✓" : state === "failed" ? "!" : String(index + 1);
       return h("li", { class: `step ${state}` }, h("span", { class: "step-dot", "aria-hidden": "true" }, mark), stage.label);
@@ -114,7 +147,7 @@ const stepper = (search) => {
   );
 };
 
-const progressCard = (search, now, actions) =>
+const progressCard = (search: SearchDetail, now: number, actions: Actions): HTMLElement =>
   h(
     "section",
     { class: "card" },
@@ -129,7 +162,8 @@ const progressCard = (search, now, actions) =>
     h("p", { class: "progress-note" }, "This usually takes 3 to 5 minutes. You can leave this page open or come back later."),
   );
 
-const failureCard = (search) => {
+const failureCard = (search: SearchDetail): HTMLElement | null => {
+  if (search.failureKind === null) return null;
   const failure = FAILURES[search.failureKind];
   const detail = (search.failureMessage ?? "").slice(0, 400);
   return h(
@@ -146,130 +180,21 @@ const failureCard = (search) => {
   );
 };
 
-const profileCard = (profile) =>
+/** The settings this search ran with; they are fixed when a search starts. */
+const searchSettingsLine = (settings: SearchDetail["settings"]): HTMLElement =>
   h(
-    "section",
-    { class: "card" },
-    h("div", { class: "section-head" }, h("h2", {}, profile.productName)),
-    h("p", { class: "profile-summary" }, profile.summary),
-    h(
-      "div",
-      { class: "profile-grid" },
-      h("div", {}, h("h3", {}, "Problems it solves"), h("ul", {}, profile.problems.map((problem) => h("li", {}, problem)))),
-      h(
-        "div",
-        {},
-        h("h3", {}, "Ideal customer"),
-        h("p", {}, profile.idealCustomer),
-        h("h3", {}, "How people describe the pain"),
-        h("div", { class: "pills" }, profile.painPhrases.map((phrase) => h("span", { class: "pill pill-accent" }, phrase))),
-      ),
-    ),
+    "p",
+    { class: "settings-line search-settings" },
+    [
+      TONE_LABELS[settings.draftTone],
+      platformLabels(settings.platforms),
+      `up to ${settings.maxLeads} leads`,
+      searchWayLabel(settings.searchMode),
+      settings.disclosureName ? `disclosure as ${settings.disclosureName}` : "disclosure without a name",
+    ].join(" · "),
   );
 
-const safeUrl = (url) => (/^https?:\/\//.test(url) ? url : null);
-
-const leadCard = (lead) => {
-  const tone = lead.score >= 8 ? "high" : lead.score >= 5 ? "mid" : "low";
-  const title = h("a", { class: "lead-title", href: safeUrl(lead.url), target: "_blank", rel: "noopener noreferrer" }, lead.title);
-  return h(
-    "article",
-    { class: "lead" },
-    h("div", {}, h("span", { class: `score score-${tone}`, title: "Fit score, 0 to 10" }, lead.score)),
-    h(
-      "div",
-      {},
-      h(
-        "div",
-        { class: "lead-top" },
-        h("span", { class: "pill pill-platform" }, lead.platform),
-        lead.author && h("span", { class: "muted" }, lead.author),
-        lead.postedAt && h("span", { class: "muted" }, lead.postedAt),
-      ),
-      title,
-      h("p", { class: "lead-reason" }, lead.reason),
-      h("blockquote", {}, `“${lead.quote}”`),
-      h("span", { class: "quote-label" }, "Quote taken from the web search. Confirm it at the source before you use it."),
-    ),
-  );
-};
-
-const leadsCard = (search) =>
-  h(
-    "section",
-    { class: "card" },
-    h("div", { class: "section-head" }, h("h2", {}, "Leads"), h("span", { class: "muted" }, `${search.leads.length} found, best first`)),
-    search.leads.length === 0
-      ? h("p", { class: "empty" }, "No public posts found for this target.")
-      : h("div", { class: "lead-list" }, search.leads.map(leadCard)),
-  );
-
-const draftCard = (lead, ui, actions) => {
-  const { draft } = lead;
-  const shownText = draft.editedText ?? draft.text;
-  const editing = ui.editingDraftId === draft.draftId;
-  const decisionButton = (decision, label) =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: `btn btn-secondary btn-${decision === "approved" ? "approve" : "reject"}${draft.decision === decision ? " active" : ""}`,
-        "aria-pressed": String(draft.decision === decision),
-        onclick: () => actions.setDraftDecision(draft.draftId, draft.decision === decision ? "pending" : decision),
-      },
-      label,
-    );
-  const textarea = editing
-    ? h("textarea", { "aria-label": "Edit the draft", oninput: (event) => actions.editTextChanged(event.target.value) }, ui.editText)
-    : null;
-  return h(
-    "article",
-    { class: `draft ${draft.decision}` },
-    h("div", { class: "draft-context" }, `Reply to: ${lead.title} (${lead.platform})`),
-    editing ? textarea : h("div", { class: "draft-text" }, shownText),
-    h(
-      "div",
-      { class: "draft-status" },
-      draft.decision === "approved" && h("span", { class: "pill pill-success" }, "Approved"),
-      draft.decision === "rejected" && h("span", { class: "pill pill-danger" }, "Rejected"),
-      draft.editedText !== null && h("span", { class: "pill pill-muted" }, "Edited"),
-    ),
-    h(
-      "div",
-      { class: "draft-actions" },
-      editing
-        ? [
-            h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.saveEdit(draft.draftId) }, "Save"),
-            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.cancelEdit() }, "Cancel"),
-          ]
-        : [
-            decisionButton("approved", "Approve"),
-            decisionButton("rejected", "Reject"),
-            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.startEdit(draft.draftId, shownText) }, "Edit"),
-            h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.copy(shownText) }, "Copy"),
-          ],
-    ),
-  );
-};
-
-const draftsCard = (search, ui, actions) => {
-  const withDrafts = search.leads.filter((lead) => lead.draft !== null);
-  if (withDrafts.length === 0) return null;
-  const approved = withDrafts.filter((lead) => lead.draft.decision === "approved").length;
-  return h(
-    "section",
-    { class: "card" },
-    h(
-      "div",
-      { class: "section-head" },
-      h("h2", {}, "Reply drafts"),
-      h("span", { class: "muted" }, `${approved} of ${withDrafts.length} approved · nothing is sent or posted by Lead Radar`),
-    ),
-    h("div", { class: "draft-list" }, withDrafts.map((lead) => draftCard(lead, ui, actions))),
-  );
-};
-
-export const renderDetail = (container, search, ui, actions) => {
+export const renderDetail = (container: HTMLElement, search: SearchDetail | null, ui: DetailUi, actions: Actions): void => {
   if (search === null) {
     container.replaceChildren(h("p", { class: "empty" }, "Start a search above, or open an earlier one from the list."));
     return;
@@ -278,20 +203,27 @@ export const renderDetail = (container, search, ui, actions) => {
     h(
       "div",
       { class: "section-head" },
-      h("div", {}, h("h2", { class: "detail-title" }, search.target), h("span", { class: "muted" }, `Started ${formatDate(search.createdAt)}`)),
+      h(
+        "div",
+        {},
+        h("h2", { class: "detail-title" }, search.target),
+        h("span", { class: "muted" }, `Started ${formatDate(search.createdAt)}`),
+        searchSettingsLine(search.settings),
+      ),
       h("div", {}, statusPill(search.status), search.status !== "running" && h("span", { class: "muted" }, ` · took ${elapsedOf(search, ui.now)}`)),
     ),
     search.status === "running" && progressCard(search, ui.now, actions),
     search.status === "failed" && failureCard(search),
     search.profile && profileCard(search.profile),
-    (search.status === "done" || search.leads.length > 0) && leadsCard(search),
+    (search.status === "done" || search.leads.length > 0) && leadsCard(search, actions),
+    companiesCard(search.companies),
     draftsCard(search, ui, actions),
   ];
-  container.replaceChildren(...sections.filter(Boolean));
+  container.replaceChildren(...sections.filter((section): section is HTMLElement => Boolean(section)));
 };
 
 /** Updates only the elapsed time of a running search, so a timer tick never rebuilds the page. */
-export const updateTimer = (container, search, now) => {
+export const updateTimer = (container: HTMLElement, search: SearchDetail | null, now: number): void => {
   const timer = container.querySelector("[data-timer]");
   if (timer && search) timer.textContent = elapsedOf(search, now);
 };

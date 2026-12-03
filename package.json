@@ -9,7 +9,7 @@
     "dev": "autobyteus-app dev",
     "dev:studio": "autobyteus-app dev --host studio",
     "start": "autobyteus-app start",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.frontend.json --noEmit",
     "test": "vitest run --no-watch",
     "package:release": "node scripts/package-release.mjs"
   },
