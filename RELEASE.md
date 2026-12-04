@@ -25,7 +25,7 @@ How a verified change in this repository is finalized and released. Read it befo
 Run on the commit to release, from a fresh clone (`TESTING.md`, "Fresh-Start Build"):
 
 1. `npm ci --include=dev`, `npm run typecheck`, `npm test` (all pass; read the skipped count in the summary), `npm run build`, `npm run validate -- --target package`, `npm run package:release`.
-2. `scripts/check_secrets.sh`, and the file-name checks above.
+2. `scripts/check_secrets.sh`, and the file-name checks above. A gitleaks scan of the whole history reports three `generic-api-key` hits on synthetic test-fixture constants (`tests/secret-gate.test.ts`, `tests/support/fake-app-context.ts`, `tests/tavily.test.ts`); read each finding's line before treating a new hit as the same.
 3. For a change under `src/backend/` or `application.json`: the real-node suite and the live runs `TESTING.md` names, against a server built from the AutoByteus branch the release targets.
 4. `sha256sum -c release/lead-radar-<version>.tar.gz.sha256` and `tar -tzf release/lead-radar-<version>.tar.gz`: only `applications/lead-radar/` (and plain files at the root) is inside.
 
