@@ -99,4 +99,4 @@ The design rules are in [DESIGN.md](DESIGN.md). `npm run dev` and `npm start` ne
 
 ## Licence
 
-No licence has been chosen yet.
+Lead Radar is free and open source under the [Apache License 2.0](LICENSE). You pay only for your own Tavily searches (a free tier is available) and your own model provider.

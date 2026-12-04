@@ -17,7 +17,7 @@ How a verified change in this repository is finalized and released. Read it befo
 ## Release Decision
 
 - Releases carry **semantic versions**, set in `package.json` (`application.json` has no version field; the release file's name comes from `package.json`). A version with a hyphen (`1.0.0-beta.1`) is published as a pre-release.
-- A release is cut only when the user (Ryan) says so. Two things come first and are his: the **licence** (the repository has none, `package.json` says `UNLICENSED`, and the README says none is chosen) and, because the application cannot work without a Tavily key, **one real search with a real Tavily key** that passes (the real-Tavily gate of the ticket's DEC-021: `tests/e2e/live/live-full-run.ts … real`, see TESTING.md). Until it has passed, neither the README nor the release notes may state a lead count; until a Claude login has been tested they may not say Claude runs were tested, and they may not name Nebius as tested.
+- A release is cut only when the user (Ryan) says so. Before it, **one real search with a real Tavily key** must pass, because the application cannot work without a Tavily key (the real-Tavily gate of the ticket's DEC-021: `tests/e2e/live/live-full-run.ts … real`, see TESTING.md). Until it has passed, neither the README nor the release notes may state a lead count; until a Claude login has been tested they may not say Claude runs were tested, and they may not name Nebius as tested. The licence is Apache-2.0 (`LICENSE`; `package.json` says the same). The repository stays private until the user makes it public.
 - A release does not change what an installed application is until its owner installs the new file.
 
 ## Checks Before Tagging

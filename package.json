@@ -23,5 +23,5 @@
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }
