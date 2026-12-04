@@ -31,12 +31,12 @@ Main flows:
 - **Results.** The agent delivers everything through the app tools
   (`submit_profile`, `submit_leads`, `submit_companies`, `submit_drafts`,
   `report_search_failure`) and the two web tools (`search_tavily`,
-  `read_page`). Each tool finds its search from the caller's binding, applies
+  `read_web_page`). Each tool finds its search from the caller's binding, applies
   the rule, writes and notifies the page.
 - **Tavily only.** The Tavily key is required: a search does not start without
   one. The agent has no other web access. The backend calls Tavily and records
   what `search_tavily` returned, so every lead's quote and source are checked
-  against it. A page read (`read_page`) is not recorded: it feeds the profile
+  against it. A page read (`read_web_page`) is not recorded: it feeds the profile
   only.
 - **Lifecycle.** Run events, the stream's turn end and the worker start close
   any search still running, so none stays running forever.
@@ -53,7 +53,7 @@ The app's words, used the same in code, tables, tools and UI.
 | Platform | A site to search (Reddit, Hacker News…). In this app, never the AutoByteus platform |
 | Platform group | `discussion` (Reddit, Hacker News, Indie Hackers, Stack Overflow, Quora, X) or `article` (LinkedIn, dev.to, Medium). A `posts` search asks each group on its own, so long articles do not crowd the discussions out |
 | Target domain | The website's domain of the search's target (from a URL the user typed, or from the agent's profile while none is known). Posts and company sources on it are refused |
-| Page read | `read_page`: one page's text through Tavily, at most 7,000 characters, not recorded |
+| Page read | `read_web_page`: one page's text through Tavily, at most 7,000 characters, not recorded |
 | Profile | The agent's description of the target product |
 | Stage | Where a running search is: `reading_product`, `finding_posts` or `writing_drafts`. Derived when reading, not stored |
 | Lead | One public post by a person, with source URL, kind, quote, score, reason and quote check |

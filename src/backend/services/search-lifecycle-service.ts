@@ -68,7 +68,7 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
       await failRunning(searchId, { kind: "launch_failed", message });
     },
 
-    /** `search_tavily` or `read_page` found the key unusable (missing, refused or out of credits); the run ends at its turn end. */
+    /** `search_tavily` or `read_web_page` found the key unusable (missing, refused or out of credits); the run ends at its turn end. */
     async failTavily(searchId: string, message: string): Promise<void> {
       await failRunning(searchId, { kind: "tavily_failed", message });
     },

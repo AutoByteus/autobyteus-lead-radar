@@ -1,7 +1,7 @@
 {
   "toolNames": [
     "submit_profile",
-    "read_page",
+    "read_web_page",
     "search_tavily",
     "submit_leads",
     "submit_companies",

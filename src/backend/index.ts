@@ -1,5 +1,5 @@
 import { defineApplication } from "@autobyteus/application-backend-sdk";
-import { readPage } from "./agent-tools/read-page.js";
+import { readWebPage } from "./agent-tools/read-web-page.js";
 import { reportSearchFailure } from "./agent-tools/report-search-failure.js";
 import { searchTavily } from "./agent-tools/search-tavily.js";
 import { submitCompanies } from "./agent-tools/submit-companies.js";
@@ -39,7 +39,7 @@ export default defineApplication({
   },
   agentToolHandlers: {
     submit_profile: submitProfile,
-    read_page: readPage,
+    read_web_page: readWebPage,
     search_tavily: searchTavily,
     submit_leads: submitLeads,
     submit_companies: submitCompanies,

@@ -100,7 +100,7 @@ describe("Tavily client (the I/O boundary)", () => {
   });
 });
 
-describe("search_tavily and read_page (TavilySearchService)", () => {
+describe("search_tavily and read_web_page (TavilySearchService)", () => {
   let fake: FakeAppContext;
   let searched: TavilySearchRequest[];
   let extracted: Array<{ apiKey: string; url: string }>;
@@ -208,7 +208,7 @@ describe("search_tavily and read_page (TavilySearchService)", () => {
     });
 
     it("records nothing for a page read", async () => {
-      await tool().readPage(bindingId, { url: "https://cal.com" });
+      await tool().readWebPage(bindingId, { url: "https://cal.com" });
       expect(queryRows()).toEqual([]);
       expect(resultRows()).toEqual([]);
       expect(fake.calls.notifications).toEqual([]);
@@ -266,7 +266,7 @@ describe("search_tavily and read_page (TavilySearchService)", () => {
       await createSearchLifecycleService(fake.context).reportAgentFailure(searchId, "x");
       const notRunning = { accepted: false, text: "This search is no longer running." };
       expect(await tool().search(bindingId, { query: "q", scope: "posts" })).toEqual(notRunning);
-      expect(await tool().readPage(bindingId, { url: "https://cal.com" })).toEqual(notRunning);
+      expect(await tool().readWebPage(bindingId, { url: "https://cal.com" })).toEqual(notRunning);
       expect(searched).toEqual([]);
       expect(extracted).toEqual([]);
     });
@@ -292,14 +292,14 @@ describe("search_tavily and read_page (TavilySearchService)", () => {
 
     it("throws for an unknown binding", async () => {
       await expect(tool().search("nope", { query: "q", scope: "posts" })).rejects.toThrow("No run is attached");
-      await expect(tool().readPage("nope", { url: "https://cal.com" })).rejects.toThrow("No run is attached");
+      await expect(tool().readWebPage("nope", { url: "https://cal.com" })).rejects.toThrow("No run is attached");
     });
   });
 
   describe("outcomes that stop the search (tavily_failed), for a search and for a page read", () => {
     const calls = [
       ["search_tavily", (service: ReturnType<typeof tool>, id: string) => service.search(id, { query: "q", scope: "web" })],
-      ["read_page", (service: ReturnType<typeof tool>, id: string) => service.readPage(id, { url: "https://cal.com" })],
+      ["read_web_page", (service: ReturnType<typeof tool>, id: string) => service.readWebPage(id, { url: "https://cal.com" })],
     ] as const;
 
     describe.each(calls)("%s", (_name, run) => {
@@ -371,26 +371,26 @@ describe("search_tavily and read_page (TavilySearchService)", () => {
     });
   });
 
-  describe("read_page", () => {
+  describe("read_web_page", () => {
     it("returns the page text from Tavily's extract, with the resolved key", async () => {
-      expect(await tool().readPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: true, text: "Cal.com is open scheduling infrastructure." });
+      expect(await tool().readWebPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: true, text: "Cal.com is open scheduling infrastructure." });
       expect(extracted).toEqual([{ apiKey: KEY, url: "https://cal.com" }]);
     });
 
     it("cuts the text to 7,000 characters", async () => {
       page = { kind: "answered", text: "x".repeat(9_000) };
-      const outcome = await tool().readPage(bindingId, { url: "https://cal.com" });
+      const outcome = await tool().readWebPage(bindingId, { url: "https://cal.com" });
       expect(outcome.accepted).toBe(true);
       expect(outcome.text).toHaveLength(7_000);
     });
 
     it("says it could not read a page that has no content or that Tavily could not read, and retries on no answer", async () => {
       page = { kind: "answered", text: "  " };
-      expect(await tool().readPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: false, text: "Tavily could not read this page." });
+      expect(await tool().readWebPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: false, text: "Tavily could not read this page." });
       page = { kind: "bad_query" };
-      expect(await tool().readPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: false, text: "Tavily could not read this page." });
+      expect(await tool().readWebPage(bindingId, { url: "https://cal.com" })).toEqual({ accepted: false, text: "Tavily could not read this page." });
       page = { kind: "unavailable" };
-      expect((await tool().readPage(bindingId, { url: "https://cal.com" })).text).toMatch(/^Tavily did not answer/);
+      expect((await tool().readWebPage(bindingId, { url: "https://cal.com" })).text).toMatch(/^Tavily did not answer/);
       expect(state().status).toBe("running");
     });
   });
@@ -456,7 +456,7 @@ describe("the Tavily key appears nowhere outside the request (AC-003)", () => {
           const outcome =
             kind === "search"
               ? await service.search(bindingId, { query: "q", scope: "posts" })
-              : await service.readPage(bindingId, { url: "https://cal.com" });
+              : await service.readWebPage(bindingId, { url: "https://cal.com" });
           outputs.push(outcome.text);
         }
       }

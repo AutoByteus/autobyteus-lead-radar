@@ -20,6 +20,19 @@ describe("the manifest agrees with the code", () => {
     expect(manifest.agentTools.map((tool) => tool.name).sort()).toEqual(Object.keys(backend.agentToolHandlers ?? {}).sort());
   });
 
+  it("declares no tool name the platform keeps for its own tools (the node refuses such an application at start)", () => {
+    // The static Agent Tools of the AutoByteus platform (autobyteus-server-ts/src/agent-tools), as of 2026-12-04.
+    // The node checks this only when it starts, so a collision is invisible to pack and validate (FW-023).
+    const reserved = new Set([
+      "close_tab", "create_sandbox", "delegate_task", "destroy_sandbox", "dom_snapshot", "edit_image", "generate_image",
+      "generate_speech", "generate_video", "get_project_task", "list_available_agent_runtimes", "list_available_agents",
+      "list_peer_nodes", "list_running_agents", "list_tabs", "navigate_to", "open_tab", "read_page", "run_in_sandbox",
+      "run_script", "screenshot", "search_memory", "set_device_emulation", "submit_launch_choices", "submit_runtime_switch",
+      "search_web", "read_url",
+    ]);
+    expect(manifest.agentTools.map((tool) => tool.name).filter((name) => reserved.has(name))).toEqual([]);
+  });
+
   it("declares the five settings the settings service reads", () => {
     expect(manifest.configurationFields.map((field) => `${field.key}:${field.kind}`)).toEqual([
       "disclosureName:text",

@@ -1,4 +1,4 @@
-// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
+// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_web_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 // A small, fixed set of fictional public posts. Real Tavily returns this shape; the content is what a lead's quote is
 // checked against, so the scripted model copies a quote from here (verified), alters one (unverified) or cites a page
 // no search returned (unchecked).

@@ -2,5 +2,5 @@ import type { ApplicationAgentToolHandler } from "@autobyteus/application-backen
 import { createTavilySearchService } from "../services/tavily-search-service.js";
 import { toToolResult } from "./tool-result.js";
 
-export const readPage: ApplicationAgentToolHandler = async (input, context) =>
-  toToolResult(await createTavilySearchService(context).readPage(context.caller.bindingId, input as { url: string }));
+export const readWebPage: ApplicationAgentToolHandler = async (input, context) =>
+  toToolResult(await createTavilySearchService(context).readWebPage(context.caller.bindingId, input as { url: string }));

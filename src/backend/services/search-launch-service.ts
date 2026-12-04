@@ -29,7 +29,7 @@ export const buildLaunchMessage = (search: Pick<SearchRow, "target" | "settings"
     `- Maximum leads: ${settings.maxLeads}`,
     `- Draft tone: ${settings.draftTone}`,
     `- Disclosure line: put a line starting "disclosure:" in every draft, ${disclosure}.`,
-    "- Web access: only Lead Radar's tools read_page and search_tavily. Do not use any other web search or page reader.",
+    "- Web access: only Lead Radar's tools read_web_page and search_tavily. Do not use any other web search or page reader.",
   ].join("\n");
 };
 

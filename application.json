@@ -42,7 +42,7 @@
   "agentTools": [
     {
       "name": "submit_profile",
-      "description": "Deliver the product profile. Call this first, after reading the product with read_page and search_tavily. A repeated call replaces the profile until the leads are submitted. website is the product's own site, when known.",
+      "description": "Deliver the product profile. Call this first, after reading the product with read_web_page and search_tavily. A repeated call replaces the profile until the leads are submitted. website is the product's own site, when known.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -82,7 +82,7 @@
       }
     },
     {
-      "name": "read_page",
+      "name": "read_web_page",
       "description": "Read one web page through Lead Radar's Tavily page reader, for example the product's home page. Returns the page text (up to 7,000 characters). Use it to understand the product, not to find leads.",
       "inputSchema": {
         "type": "object",

@@ -1,4 +1,4 @@
-// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
+// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_web_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 // A live run of Lead Radar on a built AutoByteus node with a REAL model (not part of `npm test` or the gated suites: it needs a model).
 //   node tests/e2e/live/live-run.mjs <extracted release folder> <LM Studio host, or http://127.0.0.1:9> <model id as the host lists it | codex-default> [target] [maxWaitSeconds]
 // - A model id: the slot is moved to the node's native runtime with that model on the LM Studio host (as a user does on the setup page).

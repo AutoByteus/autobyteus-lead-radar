@@ -184,7 +184,7 @@ describe("Settings: what a new search uses", () => {
           "- Maximum leads: 10",
           "- Draft tone: short",
           '- Disclosure line: put a line starting "disclosure:" in every draft, naming yourself as Ryan, who works on the product.',
-          "- Web access: only Lead Radar's tools read_page and search_tavily. Do not use any other web search or page reader.",
+          "- Web access: only Lead Radar's tools read_web_page and search_tavily. Do not use any other web search or page reader.",
         ].join("\n"),
       );
     });
@@ -201,7 +201,7 @@ describe("Settings: what a new search uses", () => {
       expect(text).toContain("Find leads for this target: Cal.com scheduling");
       expect(text).toContain("- Maximum leads: 7");
       expect(text).toContain("naming yourself as Ryan");
-      expect(text).toContain("only Lead Radar's tools read_page and search_tavily");
+      expect(text).toContain("only Lead Radar's tools read_web_page and search_tavily");
     });
   });
 });

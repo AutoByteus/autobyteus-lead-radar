@@ -162,7 +162,7 @@ export const createTavilySearchService = (
     },
 
     /** One page through Tavily's extract, for the profile only: not recorded, so no lead or company can cite it. */
-    async readPage(bindingId: string, input: { url: string }): Promise<ToolOutcome> {
+    async readWebPage(bindingId: string, input: { url: string }): Promise<ToolOutcome> {
       const started = await begin(bindingId);
       if ("accepted" in started) return started;
       const { searchId, resolveKey } = started;
