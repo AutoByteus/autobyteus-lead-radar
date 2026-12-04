@@ -26,11 +26,18 @@ export const profileCard = (profile: NonNullable<SearchDetail["profile"]>): HTML
     ),
   );
 
-/** What the quote's check says to the user (REQ-006, REQ-015). */
+/** What the quote's check says to the user (REQ-006, REQ-015): found in what Lead Radar's search returned, or not. */
 const QUOTE_LABELS: Record<Lead["quoteCheck"], { tone: string; text: string }> = {
   verified: { tone: "pill-success", text: "Quote found in the text the search returned. Still open the source before you use it." },
   unverified: { tone: "pill-warning", text: "Quote not found in the text the search returned. Check it at the source before you use it." },
-  unchecked: { tone: "pill-muted", text: "Quote taken from the web search. Confirm it at the source before you use it." },
+};
+
+const KIND_LABELS: Record<Lead["kind"], string> = {
+  asking: "Asking for help",
+  complaining: "Complaining",
+  discussing: "Discussing",
+  article: "Article",
+  competitor: "Competitor",
 };
 
 const leadCard = (lead: Lead): HTMLElement => {
@@ -47,6 +54,7 @@ const leadCard = (lead: Lead): HTMLElement => {
         "div",
         { class: "lead-top" },
         h("span", { class: "pill pill-platform" }, lead.platform),
+        h("span", { class: "pill pill-muted lead-kind", "data-kind": lead.kind }, KIND_LABELS[lead.kind]),
         lead.author && h("span", { class: "muted" }, lead.author),
         lead.postedAt && h("span", { class: "muted" }, lead.postedAt),
       ),
@@ -79,10 +87,11 @@ export const leadsCard = (search: SearchDetail, actions: Actions): HTMLElement =
 
 const SIGNAL_LABELS: Record<SearchDetail["companies"][number]["signal"], string> = {
   hiring: "Hiring",
-  launch: "Launch",
+  adopting: "Adopting",
+  struggling: "Struggling",
   funding: "Funding",
-  other: "Other signal",
 };
+
 
 export const companiesCard = (companies: SearchDetail["companies"]): HTMLElement | null =>
   companies.length === 0

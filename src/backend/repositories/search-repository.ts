@@ -3,7 +3,6 @@ import type {
   DraftTone,
   FailureKind,
   SearchListItem,
-  SearchMode,
   SearchProfile,
   SearchRow,
   SearchSettings,
@@ -15,6 +14,7 @@ import { parseJson, stringifyJson } from "./app-database.js";
 type SearchDbRow = {
   search_id: string;
   target: string;
+  target_domain: string | null;
   status: SearchStatus;
   created_at: string;
   finished_at: string | null;
@@ -24,8 +24,8 @@ type SearchDbRow = {
   disclosure_name: string | null;
   platforms_json: string;
   max_leads: number;
-  search_mode: SearchMode;
   product_name: string | null;
+  website: string | null;
   summary: string | null;
   ideal_customer: string | null;
   problems_json: string | null;
@@ -34,13 +34,14 @@ type SearchDbRow = {
   queries_run_json: string | null;
 };
 
-const COLUMNS = `search_id, target, status, created_at, finished_at, failure_kind, failure_message,
-  draft_tone, disclosure_name, platforms_json, max_leads, search_mode,
-  product_name, summary, ideal_customer, problems_json, pain_phrases_json, leads_submitted_at, queries_run_json`;
+const COLUMNS = `search_id, target, target_domain, status, created_at, finished_at, failure_kind, failure_message,
+  draft_tone, disclosure_name, platforms_json, max_leads,
+  product_name, website, summary, ideal_customer, problems_json, pain_phrases_json, leads_submitted_at, queries_run_json`;
 
 const mapRow = (row: SearchDbRow): SearchRow => ({
   searchId: row.search_id,
   target: row.target,
+  targetDomain: row.target_domain,
   status: row.status,
   createdAt: row.created_at,
   finishedAt: row.finished_at,
@@ -52,7 +53,6 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
     platforms: parseJson<PlatformValue[]>(row.platforms_json) ?? [],
     maxLeads: row.max_leads,
   },
-  searchMode: row.search_mode,
   profile: row.product_name === null
     ? null
     : {
@@ -61,6 +61,7 @@ const mapRow = (row: SearchDbRow): SearchRow => ({
         problems: parseJson<string[]>(row.problems_json) ?? [],
         idealCustomer: row.ideal_customer ?? "",
         painPhrases: parseJson<string[]>(row.pain_phrases_json) ?? [],
+        ...(row.website ? { website: row.website } : {}),
       },
   leadsSubmittedAt: row.leads_submitted_at,
   queriesRun: parseJson<string[]>(row.queries_run_json),
@@ -74,23 +75,23 @@ export const createSearchRepository = (db: DatabaseSync) => ({
   insertRunning(input: {
     searchId: string;
     target: string;
+    targetDomain: string | null;
     createdAt: string;
     settings: SearchSettings;
-    searchMode: SearchMode;
   }): void {
     db.prepare(
-      `INSERT INTO searches (search_id, target, status, created_at, draft_tone, disclosure_name, platforms_json,
-                             max_leads, search_mode)
-       VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO searches (search_id, target, target_domain, status, created_at, draft_tone, disclosure_name,
+                             platforms_json, max_leads)
+       VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)`,
     ).run(
       input.searchId,
       input.target,
+      input.targetDomain,
       input.createdAt,
       input.settings.draftTone,
       input.settings.disclosureName,
       stringifyJson(input.settings.platforms),
       input.settings.maxLeads,
-      input.searchMode,
     );
   },
 
@@ -136,21 +137,26 @@ export const createSearchRepository = (db: DatabaseSync) => ({
     }));
   },
 
-  /** Sets (or replaces) the profile while the search runs and no lead list has arrived. */
-  setProfile(searchId: string, profile: SearchProfile): void {
+  /**
+   * Sets (or replaces) the profile while the search runs and no lead list has arrived. `targetDomain` is the
+   * domain of the profile's website; it fills `target_domain` only while that is still null.
+   */
+  setProfile(searchId: string, profile: SearchProfile, targetDomain: string | null): void {
     db.prepare(
-        `UPDATE searches
-            SET product_name = ?, summary = ?, ideal_customer = ?, problems_json = ?, pain_phrases_json = ?
-          WHERE search_id = ? AND status = 'running' AND leads_submitted_at IS NULL`,
-      )
-      .run(
-        profile.productName,
-        profile.summary,
-        profile.idealCustomer,
-        stringifyJson(profile.problems),
-        stringifyJson(profile.painPhrases),
-        searchId,
-      );
+      `UPDATE searches
+          SET product_name = ?, website = ?, summary = ?, ideal_customer = ?, problems_json = ?, pain_phrases_json = ?,
+              target_domain = COALESCE(target_domain, ?)
+        WHERE search_id = ? AND status = 'running' AND leads_submitted_at IS NULL`,
+    ).run(
+      profile.productName,
+      profile.website ?? null,
+      profile.summary,
+      profile.idealCustomer,
+      stringifyJson(profile.problems),
+      stringifyJson(profile.painPhrases),
+      targetDomain,
+      searchId,
+    );
   },
 
   /** Records that the lead list arrived, with the queries the agent ran; needs the profile. */

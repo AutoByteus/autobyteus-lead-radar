@@ -1,3 +1,4 @@
+// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 /**
  * Lead Radar in AutoByteus Studio's web frontend, in a real browser, against a real node.
  *

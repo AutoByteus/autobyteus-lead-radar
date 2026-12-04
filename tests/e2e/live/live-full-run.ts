@@ -1,3 +1,4 @@
+// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 // A live FULL run of Lead Radar on a built AutoByteus node with a REAL model on the native runtime (not part of `npm test` or the
 // gated suites: it needs a model). It differs from live-run.mjs in that a synthetic Tavily key is stored in the vault and the one
 // call to Tavily goes to the local stand-in (the fictional corpus), so a search can run to leads and drafts without a real key.

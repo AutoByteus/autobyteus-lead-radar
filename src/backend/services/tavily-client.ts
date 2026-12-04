@@ -1,30 +1,34 @@
 import type { TavilyResultRow } from "../repositories/tavily-query-repository.js";
-import type { TavilyScope } from "../domain/lead-radar-model.js";
 
-const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
+const TAVILY_URL = "https://api.tavily.com";
 const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_RESULTS = 8;
 
 /**
- * What one Tavily call came to. Every error becomes a fixed outcome: Tavily's error text, headers and the key are
- * never kept, so none of them can reach a log, the agent or a notification.
+ * Why one Tavily call gave no answer. Every error becomes one of these fixed outcomes: Tavily's error text, headers
+ * and the key are never kept, so none of them can reach a log, the agent or a notification.
  */
-export type TavilyOutcome =
-  | { kind: "answered"; results: TavilyResultRow[] }
-  | { kind: "key_refused" }
-  | { kind: "no_credits" }
-  | { kind: "bad_query" }
-  | { kind: "unavailable" };
+export type TavilyFailure = { kind: "key_refused" } | { kind: "no_credits" } | { kind: "bad_query" } | { kind: "unavailable" };
 
-export type TavilyRequest = {
+export type TavilySearchOutcome = { kind: "answered"; results: TavilyResultRow[] } | TavilyFailure;
+
+export type TavilyExtractOutcome = { kind: "answered"; text: string } | TavilyFailure;
+
+/** The parameters of one `search` call; TavilySearchService decides them per scope (the hack day's table). */
+export type TavilySearchRequest = {
   apiKey: string;
   query: string;
-  scope: TavilyScope;
-  /** The search's platform domains; used for scope `posts`. */
-  domains: readonly string[];
+  searchDepth: "basic" | "advanced";
+  maxResults: number;
+  includeDomains?: readonly string[];
+  timeRange?: "year";
+  topic?: "news";
 };
 
-export type TavilyClient = { search: (request: TavilyRequest) => Promise<TavilyOutcome> };
+export type TavilyClient = {
+  search: (request: TavilySearchRequest) => Promise<TavilySearchOutcome>;
+  /** The text of one page (`extract`, basic depth). */
+  extract: (request: { apiKey: string; url: string }) => Promise<TavilyExtractOutcome>;
+};
 
 const asText = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -37,33 +41,52 @@ const parseResults = (body: unknown): TavilyResultRow[] | null => {
     .map((result) => ({ url: result.url as string, title: asText(result.title), content: asText(result.content) }));
 };
 
+const failureOf = (status: number): TavilyFailure => {
+  if (status === 401) return { kind: "key_refused" };
+  if (status === 432 || status === 433) return { kind: "no_credits" };
+  if (status === 400) return { kind: "bad_query" };
+  return { kind: "unavailable" };
+};
+
 /** The only I/O boundary to Tavily. `fetch` is passed in so tests use a fake. */
-export const createTavilyClient = (fetchFn: typeof fetch = fetch): TavilyClient => ({
-  async search(request) {
-    const body: Record<string, unknown> = {
-      query: request.query,
-      search_depth: "advanced",
-      max_results: MAX_RESULTS,
-    };
-    if (request.scope === "posts") {
-      body.include_domains = request.domains;
-      body.time_range = "year";
-    }
+export const createTavilyClient = (fetchFn: typeof fetch = fetch): TavilyClient => {
+  const post = async (path: string, apiKey: string, body: Record<string, unknown>): Promise<{ failure: TavilyFailure } | { json: unknown }> => {
     try {
-      const response = await fetchFn(TAVILY_SEARCH_URL, {
+      const response = await fetchFn(`${TAVILY_URL}/${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${request.apiKey}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      if (response.status === 401) return { kind: "key_refused" };
-      if (response.status === 432 || response.status === 433) return { kind: "no_credits" };
-      if (response.status === 400) return { kind: "bad_query" };
-      if (!response.ok) return { kind: "unavailable" };
-      const results = parseResults(await response.json());
-      return results ? { kind: "answered", results } : { kind: "unavailable" };
+      if (!response.ok) return { failure: failureOf(response.status) };
+      return { json: await response.json() };
     } catch {
-      return { kind: "unavailable" };
+      return { failure: { kind: "unavailable" } };
     }
-  },
-});
+  };
+
+  return {
+    async search(request) {
+      const body: Record<string, unknown> = {
+        query: request.query,
+        search_depth: request.searchDepth,
+        max_results: request.maxResults,
+      };
+      if (request.includeDomains) body.include_domains = request.includeDomains;
+      if (request.timeRange) body.time_range = request.timeRange;
+      if (request.topic) body.topic = request.topic;
+      const reply = await post("search", request.apiKey, body);
+      if ("failure" in reply) return reply.failure;
+      const results = parseResults(reply.json);
+      return results ? { kind: "answered", results } : { kind: "unavailable" };
+    },
+
+    async extract(request) {
+      const reply = await post("extract", request.apiKey, { urls: [request.url], extract_depth: "basic" });
+      if ("failure" in reply) return reply.failure;
+      const first = (reply.json as { results?: unknown } | null)?.results;
+      if (!Array.isArray(first)) return { kind: "unavailable" };
+      return { kind: "answered", text: asText((first[0] as { raw_content?: unknown } | undefined)?.raw_content) };
+    },
+  };
+};

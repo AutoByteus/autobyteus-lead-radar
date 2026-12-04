@@ -12,15 +12,15 @@ import type { LeadRadarContext } from "../../src/backend/domain/lead-radar-conte
 
 const MIGRATION = join(import.meta.dirname, "../../src/backend/migrations/001_create_lead_radar_tables.sql");
 
-/** The declared defaults, as the host gives them to a backend that has no saved settings. */
+/** The declared defaults with the required Tavily key set, as the host gives them once Studio let the user in. */
 export const DEFAULT_SNAPSHOT: ApplicationConfigurationSnapshot = {
   values: {
     disclosureName: null,
     draftTone: "friendly",
-    platforms: ["reddit", "hackernews", "indiehackers", "stackoverflow", "x", "linkedin", "devto", "medium"],
+    platforms: ["reddit", "hackernews", "indiehackers", "stackoverflow", "quora", "x", "linkedin", "devto", "medium"],
     maxLeads: 20,
   },
-  secrets: { tavilyApiKey: "NOT_SET" },
+  secrets: { tavilyApiKey: "SET" },
 };
 
 export type FakeBindingStatus = ApplicationAgentBinding["status"];

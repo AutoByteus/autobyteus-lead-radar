@@ -42,7 +42,7 @@
   "agentTools": [
     {
       "name": "submit_profile",
-      "description": "Deliver the product profile of the target you read. Call this first, once the product is understood. A repeated call replaces the profile until the leads are submitted.",
+      "description": "Deliver the product profile. Call this first, after reading the product with read_page and search_tavily. A repeated call replaces the profile until the leads are submitted. website is the product's own site, when known.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -73,13 +73,33 @@
             "items": {
               "type": "string"
             }
+          },
+          "website": {
+            "type": "string",
+            "pattern": "^https?://"
+          }
+        }
+      }
+    },
+    {
+      "name": "read_page",
+      "description": "Read one web page through Lead Radar's Tavily page reader, for example the product's home page. Returns the page text (up to 7,000 characters). Use it to understand the product, not to find leads.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "pattern": "^https?://"
           }
         }
       }
     },
     {
       "name": "search_tavily",
-      "description": "Search the web through Lead Radar's Tavily search. Use only when the launch message says so. scope posts searches the search's sites for public posts from the last year; scope web searches the whole web (product pages, company news). Query at most 400 characters. Returns up to 8 results with url, title and content. Quote only text that appears in a result's content. If Tavily does not answer three times, call report_search_failure with reason other.",
+      "description": "Search the web through Lead Radar's Tavily search; your only web search. scope posts: public posts from the last year on the search's sites (discussion sites first). scope site: the product's own site (needs the product's website, from the target or your profile). scope news: news (company buying signals). scope web: the whole web. Query at most 400 characters. Returns results with url, title and content. Leads must come from posts results; quote only text in a result's title or content. If Tavily does not answer three times, call report_search_failure.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -89,13 +109,14 @@
         "properties": {
           "query": {
             "type": "string",
-            "pattern": "\\S",
-            "description": "The search query, at most 400 characters."
+            "pattern": "\\S"
           },
           "scope": {
             "type": "string",
             "enum": [
               "posts",
+              "site",
+              "news",
               "web"
             ]
           }
@@ -104,7 +125,7 @@
     },
     {
       "name": "submit_leads",
-      "description": "Deliver the scored list of public posts (at most the launch message's maximum, each URL once), with queriesRun: the search queries you ran. Call this after submit_profile. A repeated call replaces the list until the drafts are submitted. An empty list is allowed only after you searched; then queriesRun names the queries.",
+      "description": "Deliver the scored leads (at most the launch message's maximum, each URL once), with queriesRun: the search queries you ran. Every lead's url must be a result of your search_tavily scope posts searches, not on the product's own site, and its result must not name the product. quote: 5-25 words copied verbatim from that result's title or content. kind: asking, complaining, discussing, article or competitor. Score 9-10 only for a person asking or complaining about exactly this problem. A repeated call replaces the list until the drafts are submitted. An empty list is allowed only after posts searches ran.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -121,6 +142,7 @@
                 "platform",
                 "title",
                 "quote",
+                "kind",
                 "score",
                 "reason"
               ],
@@ -151,6 +173,16 @@
                 },
                 "reason": {
                   "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "asking",
+                    "complaining",
+                    "discussing",
+                    "article",
+                    "competitor"
+                  ]
                 }
               }
             }
@@ -166,7 +198,7 @@
     },
     {
       "name": "submit_companies",
-      "description": "Optional, after submit_leads: deliver at most 5 companies showing a buying signal for the product (hiring, launch, funding or other), each with the source link where you found the signal. A repeated call replaces the list. When you search with search_tavily, sourceUrl must be a url from its results.",
+      "description": "Optional, after submit_leads: deliver at most 5 organizations that would buy and use the product (buyer side), named in a search_tavily result, each with a signal (hiring, adopting, struggling or funding), a one-line reason based on that result, and sourceUrl: that result's url. A repeated call replaces the list.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -194,9 +226,9 @@
                   "type": "string",
                   "enum": [
                     "hiring",
-                    "launch",
-                    "funding",
-                    "other"
+                    "adopting",
+                    "struggling",
+                    "funding"
                   ]
                 },
                 "sourceUrl": {
@@ -246,25 +278,18 @@
     },
     {
       "name": "report_search_failure",
-      "description": "Report that the search cannot be done, instead of the three submit tools. Use reason no_web_search when you have no web search tool in this runtime; otherwise other, with a short message.",
+      "description": "Report that the search cannot be done, instead of the submit tools, with a short message saying why (for example Tavily did not answer three times).",
       "inputSchema": {
         "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "enum": [
-              "no_web_search",
-              "other"
-            ]
-          },
-          "message": {
-            "type": "string"
-          }
-        },
         "required": [
-          "reason",
           "message"
-        ]
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
       }
     }
   ],
@@ -308,6 +333,7 @@
         "hackernews",
         "indiehackers",
         "stackoverflow",
+        "quora",
         "x",
         "linkedin",
         "devto",
@@ -329,6 +355,10 @@
         {
           "value": "stackoverflow",
           "label": "Stack Overflow"
+        },
+        {
+          "value": "quora",
+          "label": "Quora"
         },
         {
           "value": "x",
@@ -361,9 +391,9 @@
     {
       "key": "tavilyApiKey",
       "kind": "secret",
-      "label": "Tavily API key (optional)",
-      "description": "With a key, Lead Radar searches through Tavily and can check quotes against what the search returned. Without one, it uses your runtime's own web search.",
-      "required": false
+      "label": "Tavily API key",
+      "description": "Lead Radar reads the product and finds posts and companies through Tavily. Get a free key at tavily.com (1,000 credits a month, about 40 searches). The key stays in AutoByteus's vault.",
+      "required": true
     }
   ]
 }

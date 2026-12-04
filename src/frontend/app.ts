@@ -50,10 +50,16 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     renderDetail(elements.detail, state.detail, { editingDraftId: state.editingDraftId, editText: state.editText, now: Date.now() }, actions);
   const drawHistory = (): void => renderHistory(elements.history, state.searches, state.selectedSearchId, select);
 
+  /** A search cannot start without the Tavily key: the button waits for it, and the settings line says why. */
+  const updateStartAvailability = (): void => {
+    elements.startButton.disabled = state.settings !== null && state.settings.tavilyKey !== "set";
+  };
+
   // The host does not tell the page when settings are saved, so the page asks again (see the design: FW-015).
   const refreshSettings = async (): Promise<void> => {
     state.settings = await query<SettingsSummary>("getSettings");
     renderSettingsLine(elements.settings, state.settings);
+    updateStartAvailability();
   };
 
   const refreshList = async (): Promise<void> => {
@@ -114,7 +120,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     } catch (error) {
       showFormError(errorText(error));
     } finally {
-      elements.startButton.disabled = false;
+      updateStartAvailability();
     }
   };
 

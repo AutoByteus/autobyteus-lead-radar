@@ -4,7 +4,6 @@ export type SearchStatus = "running" | "done" | "failed";
 
 export type FailureKind =
   | "launch_failed"
-  | "no_web_search"
   | "agent_reported"
   | "incomplete"
   | "run_failed"
@@ -23,17 +22,21 @@ export type DraftTone = "friendly" | "professional" | "short";
 
 export const DRAFT_TONES: readonly DraftTone[] = ["friendly", "professional", "short"];
 
-/** How a search finds posts: Lead Radar's own Tavily search, or the runtime's own web search. */
-export type SearchMode = "tavily" | "runtime";
+/** Whether the quote was found in the title and text that Lead Radar's Tavily search returned for that URL. */
+export type QuoteCheck = "verified" | "unverified";
 
-/** Whether the quote was found in the text Lead Radar's own search returned for that URL. */
-export type QuoteCheck = "verified" | "unverified" | "unchecked";
+/** What the post is, as the hack day scored it. */
+export type LeadKind = "asking" | "complaining" | "discussing" | "article" | "competitor";
 
-export type CompanySignal = "hiring" | "launch" | "funding" | "other";
+export const LEAD_KINDS: readonly LeadKind[] = ["asking", "complaining", "discussing", "article", "competitor"];
 
-export const COMPANY_SIGNALS: readonly CompanySignal[] = ["hiring", "launch", "funding", "other"];
+/** The buying signals of a target company (the hack day's). */
+export type CompanySignal = "hiring" | "adopting" | "struggling" | "funding";
 
-export type TavilyScope = "posts" | "web";
+export const COMPANY_SIGNALS: readonly CompanySignal[] = ["hiring", "adopting", "struggling", "funding"];
+
+/** What a `search_tavily` call searches: the people's posts, the product's own site, news, or the open web. */
+export type TavilyScope = "posts" | "site" | "news" | "web";
 
 export const MAX_DRAFTS_PER_SEARCH = 5;
 export const MIN_DRAFT_SCORE = 5;
@@ -54,18 +57,21 @@ export type SearchProfile = {
   problems: string[];
   idealCustomer: string;
   painPhrases: string[];
+  /** The product's website, when the agent knows it; the source of `targetDomain` when the target was a name. */
+  website?: string;
 };
 
 export type SearchRow = {
   searchId: string;
   target: string;
+  /** The product's own domain (no `www.`): from a URL target, else from the profile's website; null until known. */
+  targetDomain: string | null;
   status: SearchStatus;
   createdAt: string;
   finishedAt: string | null;
   failureKind: FailureKind | null;
   failureMessage: string | null;
   settings: SearchSettings;
-  searchMode: SearchMode;
   profile: SearchProfile | null;
   leadsSubmittedAt: string | null;
   queriesRun: string[] | null;
@@ -75,6 +81,7 @@ export type LeadInput = {
   url: string;
   platform: string;
   title: string;
+  kind: LeadKind;
   author?: string;
   postedAt?: string;
   quote: string;
@@ -89,6 +96,7 @@ export type LeadRow = {
   url: string;
   platform: string;
   title: string;
+  kind: LeadKind;
   author: string | null;
   postedAt: string | null;
   quote: string;
@@ -150,7 +158,7 @@ export type SearchDetail = {
   finishedAt: string | null;
   failureKind: FailureKind | null;
   failureMessage: string | null;
-  settings: SearchSettings & { searchMode: SearchMode };
+  settings: SearchSettings;
   profile: SearchProfile | null;
   queriesRun: string[] | null;
   leads: LeadView[];
@@ -167,7 +175,6 @@ export type SettingsSummary = {
   platforms: PlatformValue[];
   maxLeads: number | null;
   tavilyKey: TavilyKeyState;
-  searchMode: SearchMode | null;
 };
 
 /** The topic the page listens to; the payload names the changed search. */

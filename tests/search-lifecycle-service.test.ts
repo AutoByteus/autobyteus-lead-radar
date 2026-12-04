@@ -4,7 +4,7 @@ import { createSearchLifecycleService, INTERRUPTED_MESSAGE } from "../src/backen
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, profile } from "./support/sample-results.js";
+import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "./support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null };
 
@@ -22,6 +22,8 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
   const bindingOf = (searchId: string) => [...fake.bindings.values()].find((b) => b.launchRequestId === searchId)!;
   const observerOf = (searchId: string) => fake.observers.get(bindingOf(searchId).bindingId)!;
   const changes = () => fake.calls.notifications.length;
+  /** A posts search answered for this search, with the default lead's page: leads and an empty list both need one. */
+  const recordPosts = (searchId: string) => recordLeadPosts(fake.context, searchId, [lead(1, 9)]);
 
   beforeEach(() => {
     fake = createFakeAppContext();
@@ -125,6 +127,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
+      recordPosts(searchId);
       await tools.submitLeads(bindingId, { leads: [lead(1, 9)], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "d (disclosure: I work on Cal.com)" }] });
       expect(fake.calls.terminate).toEqual([]);
@@ -141,9 +144,9 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
     it("after the agent reported a failure, the turn end frees the run and keeps the reported kind", async () => {
       const searchId = await startSearch();
       const { bindingId } = bindingOf(searchId);
-      await createSearchResultService(fake.context).reportFailure(bindingId, { reason: "no_web_search", message: "none" });
+      await createSearchResultService(fake.context).reportFailure(bindingId, { message: "none" });
       await observerOf(searchId).onEvent({ event: { type: "TURN_COMPLETED" } } as never);
-      expect(state(searchId)).toMatchObject({ status: "failed", failure_kind: "no_web_search" });
+      expect(state(searchId)).toMatchObject({ status: "failed", failure_kind: "agent_reported" });
       expect(fake.calls.terminate).toEqual([bindingId]);
     });
 
@@ -212,6 +215,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
+      recordPosts(searchId);
       await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [] });
       await ended(searchId, "terminated");
@@ -237,6 +241,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
       await tools.submitProfile(bindingId, profile);
+      recordPosts(searchId);
       await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [] });
       await createSearchLifecycleService(fake.context).stop(searchId);
@@ -252,6 +257,7 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const tools = createSearchResultService(fake.context);
       const doneBinding = bindingOf(done).bindingId;
       await tools.submitProfile(doneBinding, profile);
+      recordPosts(done);
       await tools.submitLeads(doneBinding, { leads: [], queriesRun: queries });
       await tools.submitDrafts(doneBinding, { drafts: [] });
       const stale = fake.addBinding("some-old-search", "FAILED");

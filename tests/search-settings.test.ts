@@ -8,7 +8,7 @@ import { createFakeAppContext, DEFAULT_SNAPSHOT, type FakeAppContext } from "./s
 
 const snapshot = (
   values: Record<string, unknown> = {},
-  tavilyApiKey: "SET" | "NOT_SET" | "UNAVAILABLE" = "NOT_SET",
+  tavilyApiKey: "SET" | "NOT_SET" | "UNAVAILABLE" = "SET",
 ): ApplicationConfigurationSnapshot =>
   ({ values: { ...DEFAULT_SNAPSHOT.values, ...values }, secrets: { tavilyApiKey } }) as ApplicationConfigurationSnapshot;
 
@@ -23,7 +23,7 @@ describe("Settings: what a new search uses", () => {
   };
   const row = (searchId: string) =>
     fake.query<Record<string, unknown>>(
-      "SELECT draft_tone, disclosure_name, platforms_json, max_leads, search_mode FROM searches WHERE search_id = ?",
+      "SELECT draft_tone, disclosure_name, platforms_json, max_leads, target_domain FROM searches WHERE search_id = ?",
       searchId,
     )[0]!;
 
@@ -36,32 +36,33 @@ describe("Settings: what a new search uses", () => {
   });
 
   describe("getSettings", () => {
-    it("shows the defaults with the key not set, and the runtime search mode", async () => {
+    it("shows the defaults, with the key's state", async () => {
       expect(await settings().summary()).toEqual({
         draftTone: "friendly",
         disclosureName: null,
-        platforms: ["reddit", "hackernews", "indiehackers", "stackoverflow", "x", "linkedin", "devto", "medium"],
+        platforms: ["reddit", "hackernews", "indiehackers", "stackoverflow", "quora", "x", "linkedin", "devto", "medium"],
         maxLeads: 20,
-        tavilyKey: "notSet",
-        searchMode: "runtime",
+        tavilyKey: "set",
       });
     });
 
-    it("shows a set key as set with the tavily mode, and never the key", async () => {
-      fake.behavior.snapshot = snapshot({ disclosureName: "  Ryan  ", draftTone: "short", maxLeads: 5 }, "SET");
+    it("shows a custom setting and never the key", async () => {
+      fake.behavior.snapshot = snapshot({ disclosureName: "  Ryan  ", draftTone: "short", maxLeads: 5 });
       const summary = await settings().summary();
-      expect(summary).toMatchObject({ disclosureName: "Ryan", draftTone: "short", maxLeads: 5, tavilyKey: "set", searchMode: "tavily" });
+      expect(summary).toMatchObject({ disclosureName: "Ryan", draftTone: "short", maxLeads: 5, tavilyKey: "set" });
       expect(JSON.stringify(summary)).not.toContain("tvly");
       expect(fake.calls.resolvedSecrets).toEqual([]);
     });
 
-    it("shows an unreadable key as unavailable, with no search mode", async () => {
+    it("shows a key that is not set, and a key that cannot be read", async () => {
+      fake.behavior.snapshot = snapshot({}, "NOT_SET");
+      expect(await settings().summary()).toMatchObject({ tavilyKey: "notSet" });
       fake.behavior.snapshot = snapshot({}, "UNAVAILABLE");
-      expect(await settings().summary()).toMatchObject({ tavilyKey: "unavailable", searchMode: null });
+      expect(await settings().summary()).toMatchObject({ tavilyKey: "unavailable" });
     });
 
     it("fails loudly when the snapshot carries no state for the key (the server always reports one)", async () => {
-      fake.behavior.snapshot = { ...snapshot({}, "SET"), secrets: {} };
+      fake.behavior.snapshot = { ...snapshot({}), secrets: {} };
       await expect(settings().summary()).rejects.toThrow(/no state for tavilyApiKey/);
     });
 
@@ -83,9 +84,14 @@ describe("Settings: what a new search uses", () => {
       await refused(/Choose at least one site to search in Lead Radar's settings\./);
     });
 
-    it("refuses an unreadable key instead of silently using the runtime search", async () => {
+    it("refuses a key that is not set: there is no other way to search", async () => {
+      fake.behavior.snapshot = snapshot({}, "NOT_SET");
+      await refused(/^Add your Tavily API key in Lead Radar's settings\.$/);
+    });
+
+    it("refuses a key that cannot be read, with a different message", async () => {
       fake.behavior.snapshot = snapshot({}, "UNAVAILABLE");
-      await refused(/cannot read your Tavily key right now.*remove the key/);
+      await refused(/^Lead Radar cannot read your Tavily key right now\. Try again in a moment\.$/);
     });
 
     it("refuses incomplete settings", async () => {
@@ -93,6 +99,15 @@ describe("Settings: what a new search uses", () => {
       await refused(/settings are incomplete/);
       fake.behavior.snapshot = snapshot({ maxLeads: null });
       await refused(/settings are incomplete/);
+    });
+
+    it("checks the sites before the key, and the key before the slot", async () => {
+      fake.behavior.snapshot = snapshot({ platforms: [] }, "NOT_SET");
+      await expect(createSearchLaunchService(fake.context).start("cal.com")).rejects.toThrow(/Choose at least one site/);
+      fake.behavior.snapshot = snapshot({}, "NOT_SET");
+      fake.behavior.requireRunnableError = new Error("Choose a runtime.");
+      await expect(createSearchLaunchService(fake.context).start("cal.com")).rejects.toThrow(/Add your Tavily API key/);
+      fake.behavior.requireRunnableError = null;
     });
 
     it("checks the target before the settings and the settings before the slot", async () => {
@@ -106,78 +121,87 @@ describe("Settings: what a new search uses", () => {
   });
 
   describe("a search keeps the settings it started with", () => {
-    it("stores the settings and the mode on the row and shows them in the detail", async () => {
-      fake.behavior.snapshot = snapshot(
-        { disclosureName: "Ryan", draftTone: "short", platforms: ["reddit", "x"], maxLeads: 10 },
-        "SET",
-      );
+    it("stores the settings on the row and shows them in the detail", async () => {
+      fake.behavior.snapshot = snapshot({ disclosureName: "Ryan", draftTone: "short", platforms: ["reddit", "x"], maxLeads: 10 });
       const searchId = await start();
       expect(row(searchId)).toEqual({
         draft_tone: "short",
         disclosure_name: "Ryan",
         platforms_json: '["reddit","x"]',
         max_leads: 10,
-        search_mode: "tavily",
+        target_domain: "cal.com",
       });
       expect(createSearchReadService(fake.context).getSearch(searchId).settings).toEqual({
         draftTone: "short",
         disclosureName: "Ryan",
         platforms: ["reddit", "x"],
         maxLeads: 10,
-        searchMode: "tavily",
       });
     });
 
     it("is not changed by a later change of the settings", async () => {
       fake.behavior.snapshot = snapshot({ maxLeads: 3 });
       const searchId = await start();
-      fake.behavior.snapshot = snapshot({ maxLeads: 18, draftTone: "professional" }, "SET");
-      expect(row(searchId)).toMatchObject({ max_leads: 3, draft_tone: "friendly", search_mode: "runtime" });
+      fake.behavior.snapshot = snapshot({ maxLeads: 18, draftTone: "professional" });
+      expect(row(searchId)).toMatchObject({ max_leads: 3, draft_tone: "friendly" });
     });
 
     it("never resolves the Tavily key when a search starts", async () => {
-      fake.behavior.snapshot = snapshot({}, "SET");
       await start();
       expect(fake.calls.resolvedSecrets).toEqual([]);
+    });
+  });
+
+  describe("the target domain (AR-013 c)", () => {
+    const domainOfStart = async (target: string) => row(await start(target)).target_domain;
+
+    it("is the domain of a target with a scheme, or of a bare name.tld with no spaces, without www.", async () => {
+      expect(await domainOfStart("https://www.Cal.com/pricing")).toBe("cal.com");
+      expect(await domainOfStart("http://app.cal.com")).toBe("app.cal.com");
+      expect(await domainOfStart("cal.com")).toBe("cal.com");
+      expect(await domainOfStart("www.cal.com/pricing")).toBe("cal.com");
+    });
+
+    it("is null for a product name, which has a space or no top-level domain", async () => {
+      expect(await domainOfStart("Cal.com scheduling")).toBeNull();
+      expect(await domainOfStart("Calendly")).toBeNull();
+      expect(await domainOfStart("my product. it is good")).toBeNull();
     });
   });
 
   describe("the launch message", () => {
     const base = {
       target: "cal.com",
-      settings: { draftTone: "short" as const, disclosureName: "Ryan", platforms: ["reddit" as const, "hackernews" as const, "x" as const], maxLeads: 10 },
-      searchMode: "tavily" as const,
+      settings: { draftTone: "short" as const, disclosureName: "Ryan", platforms: ["reddit" as const, "hackernews" as const, "quora" as const, "x" as const], maxLeads: 10 },
     };
 
-    it("tells the agent the sites, the limit, the tone, the disclosure name and the search tool", () => {
+    it("tells the agent the sites, the limit, the tone, the disclosure name and that only Lead Radar's tools reach the web", () => {
       expect(buildLaunchMessage(base)).toBe(
         [
           "Find leads for this target: cal.com",
           "Settings for this search:",
-          "- Sites to search: reddit.com, news.ycombinator.com, x.com, twitter.com",
+          "- Sites to search: reddit.com, news.ycombinator.com, quora.com, x.com, twitter.com",
           "- Maximum leads: 10",
           "- Draft tone: short",
           '- Disclosure line: put a line starting "disclosure:" in every draft, naming yourself as Ryan, who works on the product.',
-          '- Search: use the tool search_tavily (scope "posts" for posts, "web" for the product and companies). Do not use any other web search.',
+          "- Web access: only Lead Radar's tools read_page and search_tavily. Do not use any other web search or page reader.",
         ].join("\n"),
       );
     });
 
-    it("words the disclosure without a name, and the runtime search without Tavily", () => {
-      const message = buildLaunchMessage({ ...base, settings: { ...base.settings, disclosureName: null }, searchMode: "runtime" });
+    it("words the disclosure without a name", () => {
+      const message = buildLaunchMessage({ ...base, settings: { ...base.settings, disclosureName: null } });
       expect(message).toContain('- Disclosure line: put a line starting "disclosure:" in every draft, saying you work on the product.');
-      expect(message).toContain("- Search: use your own web search tool.");
-      expect(message).not.toContain("search_tavily");
     });
 
     it("is what the agent is started with, built from the stored row", async () => {
-      fake.behavior.snapshot = snapshot({ disclosureName: "Ryan", maxLeads: 7 }, "SET");
+      fake.behavior.snapshot = snapshot({ disclosureName: "Ryan", maxLeads: 7 });
       await start("Cal.com scheduling");
       const text = fake.calls.startAgent[0]!.text!;
       expect(text).toContain("Find leads for this target: Cal.com scheduling");
       expect(text).toContain("- Maximum leads: 7");
       expect(text).toContain("naming yourself as Ryan");
-      expect(text).toContain("search_tavily");
+      expect(text).toContain("only Lead Radar's tools read_page and search_tavily");
     });
   });
 });

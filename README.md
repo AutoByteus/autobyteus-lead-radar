@@ -1,14 +1,14 @@
 # Lead Radar
 
-Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace) application. You give it a company website or a product name. An agent reads the product, searches the public web for people who ask for help with, or complain about, the problem it solves, scores each post as a sales lead, names companies that show a buying signal, and drafts replies for you to approve.
+Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace) application. You give it a company website or a product name. An agent reads the product, searches the public web through [Tavily](https://tavily.com) for people who ask for help with, discuss or complain about the problem it solves, scores each post as a sales lead, names companies that show a buying signal, and drafts replies for you to approve. **Lead Radar needs a Tavily API key** (a free one is enough to start).
 
 **Nothing is ever posted or sent.** Lead Radar only writes drafts. You approve, edit, reject and copy them, and you decide what to do with them.
 
 ## What you get from one search
 
 - **A product profile:** what it does, the problems it solves, the ideal customer and how people describe the pain.
-- **Leads:** public posts from the last year, best first. Each has the site, the author and date when known, a link to the post, a short quote, a fit score from 0 to 10 and a one-line reason.
-- **Target companies** (up to 5): companies that would use the product and show a buying signal (hiring, a launch, funding), each with a source link.
+- **Leads:** public posts from the last year, best first. Each has the site, the author and date when known, a link to the post, what kind of post it is (asking, complaining, discussing, an article or a competitor), a short quote, a fit score from 0 to 10 and a one-line reason.
+- **Target companies** (up to 5): companies that would use the product and show a buying signal (hiring, adopting a tool, struggling with the problem, funding), each with a source link.
 - **Reply drafts** for the best leads (score 5 or more, up to 5). Each draft ends with an honest disclosure line, for example `disclosure: I'm Ryan and I work on Cal.com`.
 
 Searches and their results are kept on your machine, listed in the app, and open again after AutoByteus restarts.
@@ -26,25 +26,30 @@ Open Lead Radar. Its setup page has two parts.
 
 ### 1. The runtime and model of the Lead Finder agent
 
-Lead Radar runs one agent on **your own** runtime and model. It needs a model that can call tools and a way to search the web:
+Lead Radar runs one agent on **your own** runtime and model. It needs a model that can call tools. It does not use the runtime's built-in web search: all web access goes through Tavily.
 
-| Runtime | Needs | Web search |
-| --- | --- | --- |
-| **Codex** (the default, `gpt-5.6-luna`) | A ChatGPT login in AutoByteus | Built in |
-| **Claude** | A Claude login in AutoByteus | Built in |
-| **AutoByteus** with an API-key model, for example a model from [Nebius Token Factory](https://tokenfactory.nebius.com) added as a custom OpenAI-compatible provider | The provider's key in AutoByteus Settings | Add a search provider (Serper, SerpAPI or Vertex AI Search) in AutoByteus Settings, **or** a Tavily key below |
+| Runtime | Needs |
+| --- | --- |
+| **Codex** (the default, `gpt-5.6-luna`) | A ChatGPT login in AutoByteus |
+| **Claude** | A Claude login in AutoByteus |
+| **AutoByteus** with an API-key model, for example a model from [Nebius Token Factory](https://tokenfactory.nebius.com) added as a custom OpenAI-compatible provider | The provider's key in AutoByteus Settings |
 
-Without any web search, a search fails at once with a message that names these fixes.
+### 2. Your Tavily API key (required)
 
-### 2. Lead Radar's settings
+1. Create a free account at [tavily.com](https://tavily.com) and copy your API key from its dashboard.
+2. In Lead Radar's settings (the Configure panel), paste it into **Tavily API key** and save.
+
+The key is stored in AutoByteus's encrypted vault. Until it is set, **Find leads** is off and the page says why. The free plan gives 1,000 credits a month. One search uses about **20 to 30 Tavily credits**, so the free plan covers roughly 35 to 50 searches a month.
+
+### 3. Lead Radar's settings
 
 | Setting | What it does | Default |
 | --- | --- | --- |
+| **Tavily API key** (required) | Lead Radar searches the web through Tavily with it. | not set |
 | **Your name in the disclosure line** | Used in every draft's disclosure, for example `disclosure: I'm Ryan and I work on Cal.com`. Empty writes `disclosure: I work on <product>`. | empty |
 | **Draft tone** | Friendly, Professional or Short | Friendly |
-| **Sites to search** | Reddit, Hacker News, Indie Hackers, Stack Overflow, X, LinkedIn, dev.to, Medium. At least one. | all eight |
+| **Sites to search** | Reddit, Hacker News, Indie Hackers, Stack Overflow, Quora, X, LinkedIn, dev.to, Medium. At least one. | all nine |
 | **Maximum leads per search** | 1 to 20 | 20 |
-| **Tavily API key** (optional) | Lead Radar searches through [Tavily](https://tavily.com) instead of your runtime's own search, and checks quotes against what Tavily returned. | not set |
 
 You can change the settings later in the app's Configure panel. A search keeps the settings it started with; a change affects only the next search. The page shows what a new search will use.
 
@@ -61,22 +66,22 @@ If nothing is found, the page lists the queries the agent tried and offers **Run
 
 | Label | Meaning |
 | --- | --- |
-| *Quote found in the text the search returned* | Tavily search only. The quote is in the text Tavily returned for that page. Still open the source. |
-| *Quote not found in the text the search returned* | Tavily search only. The agent's quote is not in what Tavily returned. Check it at the source. |
-| *Quote taken from the web search. Confirm it at the source* | The page came from your runtime's own search, which Lead Radar cannot see. Confirm the quote yourself. |
+| *Quote found in the text the search returned* | The quote is in the title or text Tavily returned for that page. Still open the source. |
+| *Quote not found in the text the search returned* | The agent's quote is not in what Tavily returned. Check it at the source. |
 
 ## Limits
 
 - **Time and usage:** about 3 to 5 minutes and roughly 150,000 tokens of your model's quota per search (measured on Codex). Your own subscription or key pays for it.
-- **Tavily credits:** Lead Radar searches at advanced depth, which costs 2 Tavily credits per call, about 16 to 24 credits per search. The free plan's 1,000 credits cover roughly 40 to 60 searches a month.
+- **Tavily credits:** the post searches run at Tavily's advanced depth, which costs 2 credits per request, so one search uses about 20 to 30 credits. The free plan's 1,000 credits cover roughly 35 to 50 searches a month. If your credits run out, the search stops with a message that says so.
+- **No other web search:** if Tavily refuses your key, the search stops and asks you to replace it. Lead Radar never falls back to your runtime's built-in search.
 - **A search interrupted by a restart** of AutoByteus or of the app is marked failed with a message; start it again.
-- X and LinkedIn pages often return little text to a search, so more of their quotes read "not found". That is honest, not a fault.
+- X and LinkedIn results often carry little text, so more of their quotes read "not found". That is honest, not a fault.
 
 ## Privacy
 
 - Your **Tavily key** is stored in AutoByteus's encrypted vault. Only Lead Radar's backend can read it, at the moment it calls Tavily. It is never shown on the page, given to the agent, stored in Lead Radar's data, or written to a log. Removing Lead Radar removes the key.
 - Searches, leads, drafts and your decisions are stored in the app's own database on your machine.
-- The product pages and posts the agent reads go to your chosen runtime and model, and the search queries go to Tavily if you set a key.
+- The product pages and posts the agent reads go to your chosen runtime and model, and the search queries and page addresses go to Tavily.
 
 ## Develop
 

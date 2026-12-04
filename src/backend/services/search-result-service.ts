@@ -13,17 +13,47 @@ import { withAppDatabase, withTransaction } from "../repositories/app-database.j
 import { createDraftRepository } from "../repositories/draft-repository.js";
 import { createLeadRepository } from "../repositories/lead-repository.js";
 import { createSearchRepository } from "../repositories/search-repository.js";
-import { createTavilyQueryRepository, type TavilyResultRow } from "../repositories/tavily-query-repository.js";
-import { normalizeUrl, quoteFound } from "./quote-matcher.js";
+import { createTavilyQueryRepository, type RecordedResult } from "../repositories/tavily-query-repository.js";
+import { domainOf, isOnDomain, namesProduct, normalizeUrl, quoteFound } from "./quote-matcher.js";
 import { createSearchLifecycleService } from "./search-lifecycle-service.js";
 import { accept, loadSearch, NOT_RUNNING, refuse, searchIdOfCaller, type ToolOutcome } from "./tool-call.js";
 
-/** The check of one lead's quote against what Lead Radar's own search returned for that URL. */
-const quoteCheckOf = (lead: LeadInput, recorded: readonly TavilyResultRow[]): QuoteCheck => {
-  const wanted = normalizeUrl(lead.url);
-  const sameUrl = recorded.filter((result) => normalizeUrl(result.url) === wanted);
-  if (sameUrl.length === 0) return "unchecked";
-  return sameUrl.some((result) => quoteFound(lead.quote, result.content)) ? "verified" : "unverified";
+/**
+ * The recorded `posts` results a lead may come from: those for its URL that do not name the product. A URL that was
+ * recorded more than once (from different queries, with different excerpts) is accepted when at least one of its
+ * results does not name the product, as the hack day accepted it; only a URL whose every result names the product
+ * is refused. The quote check uses the same results.
+ */
+const eligibleResults = (url: string, recorded: readonly RecordedResult[], productName: string): RecordedResult[] => {
+  const wanted = normalizeUrl(url);
+  return recorded.filter(
+    (result) =>
+      result.scope === "posts" &&
+      normalizeUrl(result.url) === wanted &&
+      !namesProduct(`${result.title} ${result.content}`, productName),
+  );
+};
+
+/** `verified` when the quote is in the title and text of one of the lead's eligible results, else `unverified`. */
+const quoteCheckOf = (quote: string, eligible: readonly RecordedResult[]): QuoteCheck =>
+  eligible.some((result) => quoteFound(quote, `${result.title} ${result.content}`)) ? "verified" : "unverified";
+
+/** The first refusal of a lead list's source rules (after the profile and the count), or null. */
+const sourceRefusal = (
+  leads: readonly LeadInput[],
+  recorded: readonly RecordedResult[],
+  search: { targetDomain: string | null; productName: string },
+): string | null => {
+  const posts = new Set(recorded.filter((result) => result.scope === "posts").map((result) => normalizeUrl(result.url)));
+  const unsourced = leads.find((lead) => !posts.has(normalizeUrl(lead.url)));
+  if (unsourced) return `Not from your posts searches: ${unsourced.url}. Use a url from search_tavily scope posts.`;
+  // Without a target domain there is nothing to compare: the own-site check is skipped.
+  const { targetDomain } = search;
+  const own = targetDomain ? leads.find((lead) => isOnDomain(lead.url, targetDomain)) : undefined;
+  if (own) return `This post is on the product's own site: ${own.url}`;
+  const aware = leads.find((lead) => eligibleResults(lead.url, recorded, search.productName).length === 0);
+  if (aware) return `This post already names the product: ${aware.url}`;
+  return null;
 };
 
 /**
@@ -45,7 +75,7 @@ export const createSearchResultService = (context: LeadRadarContext) => {
           const search = loadSearch(searches, searchId);
           if (search.status !== "running") return refuse(NOT_RUNNING);
           if (search.leadsSubmittedAt !== null) return refuse("Leads were already submitted.");
-          searches.setProfile(searchId, profile);
+          searches.setProfile(searchId, profile, profile.website ? domainOf(profile.website) : null);
           return accept("Profile saved. Next, find the posts and call submit_leads.");
         }),
       );
@@ -68,18 +98,20 @@ export const createSearchResultService = (context: LeadRadarContext) => {
           if (input.leads.length > maxLeads) return refuse(`At most ${maxLeads} leads; you sent ${input.leads.length}.`);
           const seen = new Set<string>();
           for (const lead of input.leads) {
-            if (seen.has(lead.url)) return refuse(`Duplicate url: ${lead.url}`);
-            seen.add(lead.url);
+            if (seen.has(normalizeUrl(lead.url))) return refuse(`Duplicate url: ${lead.url}`);
+            seen.add(normalizeUrl(lead.url));
           }
+          const recorded = tavily.listResults(searchId);
+          const refusal = sourceRefusal(input.leads, recorded, { targetDomain: search.targetDomain, productName: search.profile.productName });
+          if (refusal) return refuse(refusal);
           if (input.leads.length === 0) {
             if (input.queriesRun.length === 0) {
               return refuse("Run your searches first: an empty list needs the queries you ran.");
             }
-            if (search.searchMode === "tavily" && !tavily.hasPostsQuery(searchId)) {
-              return refuse("Search with search_tavily (scope posts) before reporting no leads.");
+            if (!tavily.hasPostsQuery(searchId)) {
+              return refuse("Search with search_tavily scope posts before reporting no leads.");
             }
           }
-          const recorded = tavily.listResults(searchId);
           const rows: LeadRow[] = input.leads.map((lead, position) => ({
             leadId: randomUUID(),
             searchId,
@@ -87,12 +119,13 @@ export const createSearchResultService = (context: LeadRadarContext) => {
             url: lead.url,
             platform: lead.platform,
             title: lead.title,
+            kind: lead.kind,
             author: lead.author ?? null,
             postedAt: lead.postedAt ?? null,
             quote: lead.quote,
             score: lead.score,
             reason: lead.reason,
-            quoteCheck: quoteCheckOf(lead, recorded),
+            quoteCheck: quoteCheckOf(lead.quote, eligibleResults(lead.url, recorded, search.profile!.productName)),
           }));
           createLeadRepository(db).replaceForSearch(searchId, rows);
           searches.markLeadsSubmitted(searchId, new Date().toISOString(), input.queriesRun);
@@ -157,12 +190,9 @@ export const createSearchResultService = (context: LeadRadarContext) => {
     },
 
     /** The failure is written by the lifecycle service's single conditional writer, which also notifies. */
-    async reportFailure(
-      bindingId: string,
-      input: { reason: "no_web_search" | "other"; message: string },
-    ): Promise<ToolOutcome> {
+    async reportFailure(bindingId: string, input: { message: string }): Promise<ToolOutcome> {
       const searchId = await searchIdOfCaller(context, bindingId);
-      const changed = await createSearchLifecycleService(context).reportAgentFailure(searchId, input.reason, input.message);
+      const changed = await createSearchLifecycleService(context).reportAgentFailure(searchId, input.message);
       return changed ? accept("The failure was reported. Stop now.") : refuse(NOT_RUNNING);
     },
   };

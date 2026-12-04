@@ -46,7 +46,7 @@ describe("a busy database", () => {
 
   it("a failure write waits for a reader in another process and the search ends failed", async () => {
     await holdReadTransaction(databasePath());
-    const failed = await createSearchLifecycleService(fake.context).reportAgentFailure(searchId, "other", "The run failed.");
+    const failed = await createSearchLifecycleService(fake.context).reportAgentFailure(searchId, "The run failed.");
     expect(failed).toBe(true);
     expect(fake.query<{ status: string }>("SELECT status FROM searches")[0]!.status).toBe("failed");
   });

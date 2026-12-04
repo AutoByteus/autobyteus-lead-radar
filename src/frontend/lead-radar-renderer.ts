@@ -18,10 +18,6 @@ const FAILURES: Record<NonNullable<SearchDetail["failureKind"]>, Failure> = {
     title: "Lead Radar could not start the agent",
     fix: "Open the Lead Finder setup and check the runtime: sign in to Codex or Claude, or add your key in AutoByteus Settings for an API-key model. Then start the search again.",
   },
-  no_web_search: {
-    title: "The chosen runtime has no web search",
-    fix: "Choose Codex or Claude in the Lead Finder setup, add a search provider (Serper, SerpAPI or Vertex AI Search) in AutoByteus Settings, or add a Tavily API key in Lead Radar's Configure settings.",
-  },
   agent_reported: {
     title: "The agent could not complete the search",
     fix: "Try again. If it repeats, choose another runtime or model in the Lead Finder setup.",
@@ -44,7 +40,7 @@ const FAILURES: Record<NonNullable<SearchDetail["failureKind"]>, Failure> = {
   },
   tavily_failed: {
     title: "The Tavily search stopped this search",
-    fix: "Check your Tavily key and credits in Lead Radar's Configure settings, or remove the key to use your runtime's own web search. Then start the search again.",
+    fix: "Check your Tavily key and credits in Lead Radar's Configure settings. Then start the search again.",
   },
 };
 
@@ -65,8 +61,7 @@ const TONE_LABELS = { friendly: "Friendly tone", professional: "Professional ton
 const platformLabels = (platforms: readonly string[]): string =>
   PLATFORMS.filter((platform) => platforms.includes(platform.value)).map((platform) => platform.label).join(", ");
 
-const searchWayLabel = (mode: "tavily" | "runtime"): string =>
-  mode === "tavily" ? "Tavily search" : "your runtime's web search";
+const KEY_LABELS = { set: "Tavily key set", notSet: "Tavily key not set", unavailable: "Tavily key cannot be read" } as const;
 
 /** What a new search would use (REQ-012). The key is never shown, only whether it is set. */
 export const renderSettingsLine = (container: HTMLElement, settings: SettingsSummary | null): void => {
@@ -77,9 +72,11 @@ export const renderSettingsLine = (container: HTMLElement, settings: SettingsSum
   const problem =
     settings.platforms.length === 0
       ? "Choose at least one site in Lead Radar's Configure settings before you search."
-      : settings.searchMode === null
-        ? "Lead Radar cannot read your Tavily key right now. Try again, or remove the key in the Configure settings."
-        : null;
+      : settings.tavilyKey === "notSet"
+        ? "Add your Tavily API key in Lead Radar's Configure settings before you search."
+        : settings.tavilyKey === "unavailable"
+          ? "Lead Radar cannot read your Tavily key right now. Try again in a moment."
+          : null;
   const lines = [
     h(
       "p",
@@ -89,7 +86,7 @@ export const renderSettingsLine = (container: HTMLElement, settings: SettingsSum
         settings.draftTone ? TONE_LABELS[settings.draftTone] : "tone not set",
         `${settings.platforms.length} of ${PLATFORMS.length} sites`,
         settings.maxLeads === null ? "leads limit not set" : `up to ${settings.maxLeads} leads`,
-        settings.searchMode === null ? "Tavily key unreadable" : searchWayLabel(settings.searchMode),
+        KEY_LABELS[settings.tavilyKey],
         settings.disclosureName ? `disclosure as ${settings.disclosureName}` : "disclosure without your name",
       ].join(" · "),
       " ",
@@ -189,7 +186,7 @@ const searchSettingsLine = (settings: SearchDetail["settings"]): HTMLElement =>
       TONE_LABELS[settings.draftTone],
       platformLabels(settings.platforms),
       `up to ${settings.maxLeads} leads`,
-      searchWayLabel(settings.searchMode),
+      "Tavily search",
       settings.disclosureName ? `disclosure as ${settings.disclosureName}` : "disclosure without a name",
     ].join(" · "),
   );

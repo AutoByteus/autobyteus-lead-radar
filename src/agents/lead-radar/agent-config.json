@@ -1,13 +1,12 @@
 {
   "toolNames": [
     "submit_profile",
+    "read_page",
     "search_tavily",
     "submit_leads",
     "submit_companies",
     "submit_drafts",
-    "report_search_failure",
-    "search_web",
-    "read_url"
+    "report_search_failure"
   ],
   "skillNames": [],
   "defaultLaunchConfig": {

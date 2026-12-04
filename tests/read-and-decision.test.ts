@@ -3,7 +3,7 @@ import { createDraftDecisionService } from "../src/backend/services/draft-decisi
 import { createSearchReadService } from "../src/backend/services/search-read-service.js";
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, profile } from "./support/sample-results.js";
+import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "./support/sample-results.js";
 
 describe("Search read and draft decisions", () => {
   let fake: FakeAppContext;
@@ -24,6 +24,7 @@ describe("Search read and draft decisions", () => {
     expect(read.getSearch("s1")).toMatchObject({ stage: "reading_product", profile: null, leads: [] });
     await tools.submitProfile(bindingId, profile);
     expect(read.getSearch("s1")).toMatchObject({ stage: "finding_posts", profile });
+    recordLeadPosts(fake.context, "s1", [lead(1, 9)]);
     await tools.submitLeads(bindingId, { leads: [lead(1, 9)], queriesRun: queries });
     expect(read.getSearch("s1").stage).toBe("writing_drafts");
   });
@@ -32,7 +33,9 @@ describe("Search read and draft decisions", () => {
     const bindingId = insertSearch("s1", "2026-11-30T10:00:00.000Z");
     const tools = createSearchResultService(fake.context);
     await tools.submitProfile(bindingId, profile);
-    await tools.submitLeads(bindingId, { leads: [lead(1, 6), lead(2, 9), lead(3, 6), lead(4, 2)], queriesRun: queries });
+    const leads = [lead(1, 6), lead(2, 9), lead(3, 6), lead(4, 2)];
+    recordLeadPosts(fake.context, "s1", leads);
+    await tools.submitLeads(bindingId, { leads, queriesRun: queries });
     await tools.submitDrafts(bindingId, {
       drafts: [lead(2, 9), lead(1, 6), lead(3, 6)].map((l) => ({ leadUrl: l.url, text: `draft for ${l.title} (disclosure: I work on Cal.com)` })),
     });
@@ -54,6 +57,7 @@ describe("Search read and draft decisions", () => {
     insertSearch("newer", "2026-11-30T10:00:00.000Z");
     const tools = createSearchResultService(fake.context);
     await tools.submitProfile(older, profile);
+    recordLeadPosts(fake.context, "older", [lead(1, 9), lead(2, 3)]);
     await tools.submitLeads(older, { leads: [lead(1, 9), lead(2, 3)], queriesRun: queries });
     const list = createSearchReadService(fake.context).listSearches();
     expect(list.map((s) => [s.searchId, s.leadCount, s.productName])).toEqual([
@@ -71,6 +75,7 @@ describe("Search read and draft decisions", () => {
       const bindingId = insertSearch("s1", "2026-11-30T10:00:00.000Z");
       const tools = createSearchResultService(fake.context);
       await tools.submitProfile(bindingId, profile);
+      recordLeadPosts(fake.context, "s1", [lead(1, 9)]);
       await tools.submitLeads(bindingId, { leads: [lead(1, 9)], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "original (disclosure: I work on Cal.com)" }] });
       draftId = draft().draftId;

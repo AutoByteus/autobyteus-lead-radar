@@ -68,14 +68,14 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
       await failRunning(searchId, { kind: "launch_failed", message });
     },
 
-    /** `search_tavily` found the key unusable (missing, refused or out of credits); the run ends at its turn end. */
+    /** `search_tavily` or `read_page` found the key unusable (missing, refused or out of credits); the run ends at its turn end. */
     async failTavily(searchId: string, message: string): Promise<void> {
       await failRunning(searchId, { kind: "tavily_failed", message });
     },
 
     /** The agent reported that it cannot do the search. False when the search was no longer running. */
-    reportAgentFailure: (searchId: string, reason: "no_web_search" | "other", message: string): Promise<boolean> =>
-      failRunning(searchId, { kind: reason === "no_web_search" ? "no_web_search" : "agent_reported", message }),
+    reportAgentFailure: (searchId: string, message: string): Promise<boolean> =>
+      failRunning(searchId, { kind: "agent_reported", message }),
 
     /** A framework run event ended the run of a search (it is delivered at least once). */
     async onRunEnded(binding: ApplicationAgentBinding | ApplicationAgentTeamBinding, end: SearchRunEnd): Promise<void> {

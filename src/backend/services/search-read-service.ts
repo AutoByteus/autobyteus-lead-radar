@@ -63,7 +63,7 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
         finishedAt: search.finishedAt,
         failureKind: search.failureKind,
         failureMessage: search.failureMessage,
-        settings: { ...search.settings, searchMode: search.searchMode },
+        settings: search.settings,
         profile: search.profile,
         queriesRun: search.queriesRun,
         leads,

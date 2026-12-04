@@ -30,11 +30,14 @@ Main flows:
   request ID, and the launch message is built from the row.
 - **Results.** The agent delivers everything through the app tools
   (`submit_profile`, `submit_leads`, `submit_companies`, `submit_drafts`,
-  `report_search_failure`). Each tool finds its search from the caller's
-  binding, applies the rule, writes and notifies the page.
-- **Optional own search.** With a Tavily key in the settings, the agent
-  searches through `search_tavily`. The backend calls Tavily and records what
-  came back, so quotes can be checked against it.
+  `report_search_failure`) and the two web tools (`search_tavily`,
+  `read_page`). Each tool finds its search from the caller's binding, applies
+  the rule, writes and notifies the page.
+- **Tavily only.** The Tavily key is required: a search does not start without
+  one. The agent has no other web access. The backend calls Tavily and records
+  what `search_tavily` returned, so every lead's quote and source are checked
+  against it. A page read (`read_page`) is not recorded: it feeds the profile
+  only.
 - **Lifecycle.** Run events, the stream's turn end and the worker start close
   any search still running, so none stays running forever.
 
@@ -46,17 +49,20 @@ The app's words, used the same in code, tables, tools and UI.
 | --- | --- |
 | Search | One Lead Radar request for one target. It owns one agent run |
 | Target | What the user typed: a website URL or a product name |
-| Settings | The user's Lead Radar configuration: tone, disclosure name, platforms, max leads, Tavily key |
+| Settings | The user's Lead Radar configuration: tone, disclosure name, platforms, max leads, Tavily key (required) |
 | Platform | A site to search (Reddit, Hacker News…). In this app, never the AutoByteus platform |
-| Search mode | How a search finds posts: `tavily` (Lead Radar's own Tavily search, through `search_tavily`) or `runtime` (the runtime's own web search). Stored per search |
+| Platform group | `discussion` (Reddit, Hacker News, Indie Hackers, Stack Overflow, Quora, X) or `article` (LinkedIn, dev.to, Medium). A `posts` search asks each group on its own, so long articles do not crowd the discussions out |
+| Target domain | The website's domain of the search's target (from a URL the user typed, or from the agent's profile while none is known). Posts and company sources on it are refused |
+| Page read | `read_page`: one page's text through Tavily, at most 7,000 characters, not recorded |
 | Profile | The agent's description of the target product |
 | Stage | Where a running search is: `reading_product`, `finding_posts` or `writing_drafts`. Derived when reading, not stored |
-| Lead | One public post by a person, with source URL, quote, score, reason and quote check |
-| Quote check | `verified` \| `unverified` \| `unchecked`: whether the quote was found in the text Lead Radar's own search returned for that URL |
-| Company | A target company showing a buying signal (`hiring`, `launch`, `funding`, `other`) |
+| Lead | One public post by a person, with source URL, kind, quote, score, reason and quote check |
+| Lead kind | `asking` \| `complaining` \| `discussing` \| `article` \| `competitor`: what the post is |
+| Quote check | `verified` \| `unverified`: whether the quote was found in the title or text Tavily returned for that URL |
+| Company | A target company showing a buying signal (`hiring`, `adopting`, `struggling`, `funding`) |
 | Draft | A suggested reply to one lead, with a decision (`pending`, `approved`, `rejected`) |
 | Disclosure line | The sentence in every draft that says the writer works on the product |
-| Tavily query | One `search_tavily` call and its results, recorded for quote and source checks |
+| Tavily query | One `search_tavily` call (scope `posts`, `site`, `news` or `web`) and its results, recorded for quote and source checks |
 | Failure kind | Why a search failed; one kind per cause |
 
 ## Conventions
@@ -71,7 +77,7 @@ The app's words, used the same in code, tables, tools and UI.
   `SearchSettingsService`, and only to start a search or to answer
   `getSettings`. Every later rule reads the search row. A settings change
   affects only new searches.
-- **Store what you decide.** Write the search mode, the quote check and the
+- **Store what you decide.** Write the target domain, the quote check and the
   failure kind as stored values, never inferred later from missing rows.
 - **The Tavily key.** Only `TavilySearchService` calls `resolveSecret`, and only
   for the moment of the request. Never store, log, return or notify the key,

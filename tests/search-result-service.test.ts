@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, leadList, profile } from "./support/sample-results.js";
+import { insertRunningSearch, lead, queries, leadList, profile, recordLeadPosts } from "./support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null; finished_at: string | null };
 
@@ -14,6 +14,8 @@ describe("SearchResultService: which result is accepted when", () => {
   const startRunning = () => {
     insertRunningSearch(fake.context, { searchId });
     bindingId = fake.addBinding(searchId).bindingId;
+    // Every lead must come from a recorded posts result: the default leads (post1..post25) have one.
+    recordLeadPosts(fake.context, searchId, leadList(Array.from({ length: 25 }, () => 5)));
   };
   const state = () =>
     fake.query<SearchState>("SELECT status, failure_kind, failure_message, finished_at FROM searches WHERE search_id = ?", searchId)[0]!;
@@ -54,7 +56,7 @@ describe("SearchResultService: which result is accepted when", () => {
     });
 
     it("refuses when the search is not running", async () => {
-      await tools.reportFailure(bindingId, { reason: "other", message: "x" });
+      await tools.reportFailure(bindingId, { message: "x" });
       expect(await tools.submitProfile(bindingId, profile)).toEqual({ accepted: false, text: "This search is no longer running." });
     });
 
@@ -180,25 +182,25 @@ describe("SearchResultService: which result is accepted when", () => {
       expect(await tools.submitProfile(bindingId, profile)).toEqual(refusal);
       expect(await tools.submitLeads(bindingId, { leads: [], queriesRun: queries })).toEqual(refusal);
       expect(await tools.submitDrafts(bindingId, { drafts: [draftFor(1)] })).toEqual(refusal);
-      expect(await tools.reportFailure(bindingId, { reason: "other", message: "late" })).toEqual(refusal);
+      expect(await tools.reportFailure(bindingId, { message: "late" })).toEqual(refusal);
       expect(state().status).toBe("done");
     });
   });
 
   describe("report_search_failure", () => {
-    it("maps no_web_search and other to their own kinds, with the agent's message", async () => {
-      expect((await tools.reportFailure(bindingId, { reason: "no_web_search", message: "no search here" })).accepted).toBe(true);
-      expect(state()).toMatchObject({ status: "failed", failure_kind: "no_web_search", failure_message: "no search here" });
+    it("fails the search as agent_reported, with the agent's message", async () => {
+      expect((await tools.reportFailure(bindingId, { message: "Tavily did not answer three times" })).accepted).toBe(true);
+      expect(state()).toMatchObject({ status: "failed", failure_kind: "agent_reported", failure_message: "Tavily did not answer three times" });
     });
 
-    it("uses agent_reported for any other reason", async () => {
-      await tools.reportFailure(bindingId, { reason: "other", message: "site is down" });
+    it("keeps the message as sent", async () => {
+      await tools.reportFailure(bindingId, { message: "site is down" });
       expect(state()).toMatchObject({ status: "failed", failure_kind: "agent_reported", failure_message: "site is down" });
     });
 
     it("refuses a second report and notifies only for the first", async () => {
-      await tools.reportFailure(bindingId, { reason: "other", message: "first" });
-      expect((await tools.reportFailure(bindingId, { reason: "no_web_search", message: "second" })).accepted).toBe(false);
+      await tools.reportFailure(bindingId, { message: "first" });
+      expect((await tools.reportFailure(bindingId, { message: "second" })).accepted).toBe(false);
       expect(state().failure_message).toBe("first");
       expect(fake.calls.notifications).toHaveLength(1);
     });

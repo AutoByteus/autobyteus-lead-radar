@@ -3,15 +3,12 @@ import {
   DRAFT_TONES,
   TAVILY_KEY_FIELD,
   type DraftTone,
-  type SearchMode,
   type SearchSettings,
   type SettingsSummary,
   type TavilyKeyState,
 } from "../domain/lead-radar-model.js";
 import type { LeadRadarContext } from "../domain/lead-radar-context.js";
 import { isPlatformValue, type PlatformValue } from "../domain/platforms.js";
-
-export type NewSearchSettings = { settings: SearchSettings; searchMode: SearchMode };
 
 const TAVILY_KEY_STATES: Record<ApplicationConfigurationSecretState, TavilyKeyState> = {
   SET: "set",
@@ -24,7 +21,7 @@ const MAX_MAX_LEADS = 20;
 
 /**
  * The only reader of the configuration snapshot (it never resolves the secret). It turns the user's settings into
- * what a new search uses and decides the search mode: a Tavily key that is set means `tavily`, none means `runtime`.
+ * what a new search uses. A new search needs the Tavily key: there is no other way to search.
  */
 export const createSearchSettingsService = (context: Pick<LeadRadarContext, "configuration">) => {
   const readSummary = async (): Promise<SettingsSummary> => {
@@ -42,7 +39,6 @@ export const createSearchSettingsService = (context: Pick<LeadRadarContext, "con
           ? maxLeads
           : null,
       tavilyKey,
-      searchMode: tavilyKey === "unavailable" ? null : tavilyKey === "set" ? "tavily" : "runtime",
     };
   };
 
@@ -51,7 +47,7 @@ export const createSearchSettingsService = (context: Pick<LeadRadarContext, "con
     summary: readSummary,
 
     /** The settings of a new search, or a refusal the form shows. */
-    async forNewSearch(): Promise<NewSearchSettings> {
+    async forNewSearch(): Promise<SearchSettings> {
       const summary = await readSummary();
       if (summary.draftTone === null || summary.maxLeads === null) {
         throw new Error("Lead Radar's settings are incomplete. Open the Configure panel, check them and save.");
@@ -59,19 +55,15 @@ export const createSearchSettingsService = (context: Pick<LeadRadarContext, "con
       if (summary.platforms.length === 0) {
         throw new Error("Choose at least one site to search in Lead Radar's settings.");
       }
-      if (summary.searchMode === null) {
-        throw new Error(
-          "Lead Radar cannot read your Tavily key right now. Try again, or remove the key in Lead Radar's settings to use your runtime's own search.",
-        );
+      if (summary.tavilyKey === "notSet") throw new Error("Add your Tavily API key in Lead Radar's settings.");
+      if (summary.tavilyKey === "unavailable") {
+        throw new Error("Lead Radar cannot read your Tavily key right now. Try again in a moment.");
       }
       return {
-        settings: {
-          draftTone: summary.draftTone,
-          disclosureName: summary.disclosureName,
-          platforms: summary.platforms,
-          maxLeads: summary.maxLeads,
-        },
-        searchMode: summary.searchMode,
+        draftTone: summary.draftTone,
+        disclosureName: summary.disclosureName,
+        platforms: summary.platforms,
+        maxLeads: summary.maxLeads,
       };
     },
   };
