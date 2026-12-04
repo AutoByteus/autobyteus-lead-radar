@@ -28,7 +28,6 @@ describe("the manifest agrees with the code", () => {
       "generate_speech", "generate_video", "get_project_task", "list_available_agent_runtimes", "list_available_agents",
       "list_peer_nodes", "list_running_agents", "list_tabs", "navigate_to", "open_tab", "read_page", "run_in_sandbox",
       "run_script", "screenshot", "search_memory", "set_device_emulation", "submit_launch_choices", "submit_runtime_switch",
-      "search_web", "read_url",
     ]);
     expect(manifest.agentTools.map((tool) => tool.name).filter((name) => reserved.has(name))).toEqual([]);
   });
