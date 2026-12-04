@@ -17,7 +17,8 @@ a:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
 
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 24px; background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+/* The right padding keeps the pill clear of the host's floating configure button (about 48 px wide, 24 px from the edge). */
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 88px 12px 24px; background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
 .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; }
 .page { max-width: 1120px; margin: 0 auto; padding: 0 24px 40px; }
@@ -140,6 +141,7 @@ blockquote { margin: 0 0 6px; padding: 2px 0 2px 12px; border-left: 3px solid #c
 }
 @media (max-width: 560px) {
   .hero h1 { font-size: 26px; }
+  .topbar .pill { white-space: normal; line-height: 1.4; }
   .search { flex-direction: column; }
   .card { padding: 16px; }
   .lead { grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 12px; }
