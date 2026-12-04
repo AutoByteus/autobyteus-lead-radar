@@ -1,6 +1,6 @@
-// A logging pass-through proxy in front of an LM Studio host, for a live run (see live-run.mjs): records each chat request (the tools
+// A logging pass-through proxy in front of an LM Studio host, for a live run (see live-full-run.ts): records each chat request (the tools
 // the model is sent, the messages, the first request's system prompt) and each reply, so a run can be read afterwards.
-//   node tests/e2e/live/lm-proxy.mjs <LM Studio host URL> <local port> <log file (jsonl)>   then use http://127.0.0.1:<port> as the host of live-run.mjs
+//   node tests/e2e/live/lm-proxy.mjs <LM Studio host URL> <local port> <log file (jsonl)>   then use http://127.0.0.1:<port> as the host of live-full-run.ts
 // Prompts of a live run are synthetic; nothing here handles a credential.
 import http from 'node:http';
 import fs from 'node:fs';

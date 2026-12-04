@@ -24,8 +24,8 @@ cases and fixtures in the test file's header.
 | Unit tests (`tests/*.test.ts`) | domain rules, services, repositories and the page's renderer against a fake context (`tests/support/fake-app-context.ts`); the secret gate's patterns | `npm test` |
 | Secret gate | no Tavily-shaped or other key-shaped value is committed or packaged | `scripts/check_secrets.sh` (CI runs it; `tests/secret-gate.test.ts` tests the gate itself) |
 | Package validation | the importable package is valid for the framework | `npm run validate` (after `npm run build`) |
-| Real-node suite (`tests/e2e/lead-radar.e2e.test.ts`) | the application on a real AutoByteus node: import of the release file, configuration, vault, the application's own worker, the native runtime calling the six tools, Tavily through a local stand-in, failures, Stop, restarts, long runs, database contention, the byte search for the key | `RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<built autobyteus-server-ts> npx vitest run tests/e2e/lead-radar.e2e.test.ts --no-watch` |
-| Browser suite (`tests/e2e/lead-radar.ui.e2e.test.ts`) | the Studio setup page, the Configure panel and the results page in Chromium against a real node: defaults, refusals, saved edits, the key, progress, leads, drafts and decisions after a reload, failure and Stop messages, nothing in the browser holding the key | the same command with `AUTOBYTEUS_WEB_DIR=<autobyteus-web folder with node_modules>` and `tests/e2e/lead-radar.ui.e2e.test.ts` (skipped without `AUTOBYTEUS_WEB_DIR`) |
+| Real-node suite (`tests/e2e/lead-radar.e2e.test.ts`) | the application on a real AutoByteus node: import of the release file, configuration, vault, the application's own worker, the native runtime calling the seven tools, the Tavily key required (no key: no search), Tavily `search` and `extract` through a local stand-in, failures, Stop, restarts, long runs, database contention, the byte search for the key | `RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<built autobyteus-server-ts> npx vitest run tests/e2e/lead-radar.e2e.test.ts --no-watch` |
+| Browser suite (`tests/e2e/lead-radar.ui.e2e.test.ts`) | the Studio setup page, the Configure panel and the results page in Chromium against a real node: defaults, entry blocked until the key is set, refusals, saved edits, the key, progress, leads with their kind and quote label, drafts and decisions after a reload, failure and Stop messages, the start button, the problem line and the key-state line without a key or a site, nothing in the browser holding the key | the same command with `AUTOBYTEUS_WEB_DIR=<autobyteus-web folder with node_modules>` and `tests/e2e/lead-radar.ui.e2e.test.ts` (skipped without `AUTOBYTEUS_WEB_DIR`) |
 
 Gated suites: the real-node and browser suites run only with `RUN_LEAD_RADAR_E2E=1` (without it every case is skipped, so
 `npm test` and CI stay fast). It also needs the release file (`npm run package:release`; or point
@@ -73,23 +73,24 @@ Build-input paths (a change to any of them requires this proof): `package.json`,
 - Inference is a scripted OpenAI-compatible model on a local port, announced to the node as an LM Studio host
   (`tests/e2e/support/scripted-model.ts`); the slot is moved to the node's native runtime with it. Tavily is a local
   stand-in (`tests/e2e/support/tavily-stub.ts`) reached through a preload that redirects only the application worker's
-  call to `https://api.tavily.com/search` (`tavily-redirect.mjs`); the application's code is unchanged.
+  calls to `https://api.tavily.com/search` and `https://api.tavily.com/extract` (`tavily-redirect.mjs`); the application's
+  code is unchanged. A search needs the key (design SR-008), so every case that runs one sets it first.
 - Keys are synthetic: a random `tvly-…` value per run, set through the node's configuration route. No real key is used
   or written anywhere. A real provider key reaches a node only through the AutoByteus test vault
   (`AUTOBYTEUS_TEST_VAULT`), never from an `.env` file or the environment.
 - Fixtures are in `tests/e2e/support/corpus.ts`: public-looking synthetic posts.
-- Live runs (a real model; none of this runs in CI or `npm test`): `tests/e2e/live/live-run.mjs` starts a built node on its own
-  port and data folder and runs one search with no Tavily key. A model id moves the slot to the native runtime with a model
-  on an LM Studio host; `codex-default` keeps the package default and links the Codex login into a throwaway
-  `CODEX_HOME`. On the native runtime with no search provider a real model ends the search `no_web_search` (it reports the
-  missing search itself); on Codex the runtime's own web search finds real public posts, whose quotes show as `unchecked`.
-  `tests/e2e/live/live-full-run.ts` (`npx vite-node`) runs a search on the native runtime with a real model to leads and
-  drafts: a synthetic key goes into the vault and the one call to Tavily goes to the stand-in over the fictional corpus,
-  so the quotes are `verified`; it needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE`, and prints whether the
-  synthetic key appears anywhere in the node's output or answers. `tests/e2e/live/lm-proxy.mjs` in front of the host
-  records what the model is sent and answers. A Codex run spends the account's quota and fails with the provider's
-  usage-limit message when it is spent; read the reset time from that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools or
-  environment: it is assigned to the validation (a throwaway home, or the test vault) or the check is `Not Tested`.
+- Live runs (a real model; none of this runs in CI or `npm test`): `tests/e2e/live/live-full-run.ts` (`npx vite-node`) starts a
+  built node on its own port and data folder and runs one search to leads and drafts. `<host> <model id>` moves the slot to the
+  native runtime with a model on an LM Studio host; `- codex-default` keeps the package default (Codex) and links the Codex login
+  into a throwaway `CODEX_HOME`. Tavily is `stub` by default: a synthetic key goes into the vault and every Tavily call (`search`
+  and `extract`) goes to the stand-in over the fictional corpus, so the quotes are `verified`. That proves the application, the
+  runtime and the model, not Tavily. With `real` the key is read from `LEAD_RADAR_TAVILY_KEY`, a key assigned to the validation
+  (never an owner or hack-day key), and the calls reach api.tavily.com; a posts search is two requests and a search costs about
+  20 to 30 credits. The script needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE` and prints whether the key appears
+  anywhere in the node's output or answers. `tests/e2e/live/lm-proxy.mjs` in front of the host records what the model is sent and
+  answers. A Codex run spends the account's quota and fails with the provider's usage-limit message when it is spent; read the
+  reset time from that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools
+  or environment: it is assigned to the validation (a throwaway home, or the test vault) or the check is `Not Tested`.
 
 ## After A Merge And Whole Suites
 

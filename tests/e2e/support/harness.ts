@@ -252,6 +252,8 @@ export const PROFILE = {
   problems: ["Double booking", "Email ping pong to agree a time"],
   painPhrases: ["a scheduling tool that does not double book", "calendar ping pong", "per seat price stings"],
 };
+/** The same profile with the product's own site: it sets the search's own domain when the target was a name. */
+export const PROFILE_WITH_SITE = { ...PROFILE, website: "https://cal.com" };
 
 export const terminal = (detail: Json): boolean => detail && detail.status !== "running";
 
@@ -320,4 +322,4 @@ export const toolTexts = (environment: Environment): string[] =>
 export const byTarget = (scripts: Record<string, ModelScript>, fallback: ModelScript = () => ({ kind: "text", text: "No script for this target." })): ModelScript => (request) =>
   (scripts[request.target ?? ""] ?? fallback)(request);
 
-export const ALL_PLATFORMS = ["reddit", "hackernews", "indiehackers", "stackoverflow", "x", "linkedin", "devto", "medium"];
+export const ALL_PLATFORMS = ["reddit", "hackernews", "indiehackers", "stackoverflow", "quora", "x", "linkedin", "devto", "medium"];

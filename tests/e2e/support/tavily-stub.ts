@@ -6,6 +6,8 @@ import type { AddressInfo } from "node:net";
 
 export type TavilyCall = {
   index: number;
+  /** `/search` or `/extract`: the endpoint the application called (the stand-in serves both). */
+  path: string;
   authorization: string | undefined;
   originalUrl: string | undefined;
   method: string | undefined;
@@ -30,6 +32,14 @@ const hostOf = (url: string): string => new URL(url).hostname.replace(/^www\./, 
 
 /** The answer a real Tavily gives: the corpus posts on the requested domains, in Tavily's response shape. */
 export const answerFromCorpus: TavilyBehavior = (call, corpus) => {
+  if (call.path === "/extract") {
+    const urls = Array.isArray(call.body.urls) ? (call.body.urls as string[]) : [];
+    const page = corpus.find((post) => post.url === urls[0]);
+    return {
+      status: 200,
+      body: { results: urls.length ? [{ url: urls[0], raw_content: page ? `${page.title}\n\n${page.content}` : "" }] : [], failed_results: [], response_time: 0.5, request_id: `stub-${call.index}` },
+    };
+  }
   const domains = Array.isArray(call.body.include_domains) ? (call.body.include_domains as string[]) : null;
   const matching = corpus.filter((post) => !domains || domains.some((domain) => hostOf(post.url) === domain || hostOf(post.url).endsWith(`.${domain}`)));
   return {
@@ -66,6 +76,7 @@ export const startTavilyStub = async (corpus: CorpusPost[], initial: TavilyBehav
     }
     const call: TavilyCall = {
       index: calls.length,
+      path: new URL(request.url ?? "/", "http://stand-in").pathname,
       authorization: request.headers.authorization,
       originalUrl: request.headers["x-lead-radar-original-url"] as string | undefined,
       method: request.method,

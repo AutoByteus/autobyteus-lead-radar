@@ -1,4 +1,3 @@
-// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_web_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 /**
  * Lead Radar in AutoByteus Studio's web frontend, in a real browser, against a real node.
  *
@@ -8,8 +7,11 @@
  * a search, watches it run, reads the leads and drafts, decides on drafts, reads a search that found nothing and a search
  * that failed. A web run proves the web boundary of these screens; it does not prove Electron shell behavior.
  *
- *   API-33 setup page and settings (AC-002, AC-013)      API-34 a search in the page, drafts and decisions (AC-006, AC-009, AC-013, AC-017)
- *   API-35 nothing found, a failure, Stop (AC-008, AC-014)  API-36 what the browser saw never holds the key (AC-003)
+ *   API-33 setup page: entry blocked until the Tavily key is set; settings (AC-002, AC-013)
+ *   API-34 a search in the page: kinds, quote labels, drafts and decisions (AC-006, AC-009, AC-013, AC-017)
+ *   API-35 nothing found, a failure, Stop (AC-008, AC-014)
+ *   API-39 the page without a key or a site: the start button, the problem line, the key-state line (AC-002, AC-013)
+ *   API-36 what the browser saw never holds the key (AC-003)
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
  * AutoByteus worktree's `autobyteus-web`, with its dependencies installed). A Codex login is needed as for the other
@@ -21,7 +23,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POSTS, quoteOf } from "./support/corpus.js";
 import {
-  PROFILE, after, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
+  PROFILE, PROFILE_WITH_SITE, after, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
   type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
@@ -31,7 +33,10 @@ const webDir = process.env.AUTOBYTEUS_WEB_DIR;
 const shotsDir = process.env.LEAD_RADAR_E2E_SHOTS;
 const key = makeSyntheticKey();
 const DISCLOSURE = "disclosure: I'm Ryan and I work on Cal.com";
-const PLATFORM_LABELS = ["Reddit", "Hacker News", "Indie Hackers", "Stack Overflow", "X", "LinkedIn", "dev.to", "Medium"];
+const PLATFORM_LABELS = ["Reddit", "Hacker News", "Indie Hackers", "Stack Overflow", "Quora", "X", "LinkedIn", "dev.to", "Medium"];
+const KEY_NOT_SET_LINE = "Add your Tavily API key in Lead Radar's Configure settings before you search.";
+const NO_SITE_LINE = "Choose at least one site in Lead Radar's Configure settings before you search.";
+const NO_SITE_REFUSAL = "Choose at least one site to search in Lead Radar's settings.";
 
 let environment: Environment;
 let web: StudioWeb;
@@ -115,7 +120,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await environment?.cleanup();
   }, 180_000);
 
-  it("API-33: the setup page lists the slot and the five settings with their defaults; invalid edits are refused; saved edits, the key and Enter work", async () => {
+  it("API-33: the setup page lists the slot and the five settings; entry waits for the Tavily key; invalid edits are refused; saved edits, the key and Enter work", async () => {
     await openSetup();
     await shot("API-33-01-first-visit.png");
 
@@ -125,13 +130,20 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
       nodes.map((node) => (node.getAttribute("data-testid") ?? "").replace("application-configuration-field-", "")));
     expect(keys).toEqual(["disclosureName", "draftTone", "platforms", "maxLeads", "tavilyApiKey"]);
 
-    // Defaults: friendly, every site, 20 leads, no key. They are enough to enter.
+    // Defaults: friendly, every site, 20 leads, no key. The key is required: Enter stays off until it is set.
     expect(await page.inputValue("#application-configuration-draftTone")).toBe("friendly");
     for (const label of PLATFORM_LABELS) expect(await page.getByLabel(label, { exact: true }).isChecked(), label).toBe(true);
     expect(await page.inputValue("#application-configuration-maxLeads")).toBe("20");
     expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Not set");
     const enter = page.getByRole("button", { name: "Enter application" });
-    expect(await enter.isEnabled(), "the defaults allow entering").toBe(true);
+    expect(await enter.isDisabled(), "without the key Enter is off").toBe(true);
+    // The page says why Enter is off: the platform's own readiness message names the key.
+    await enter.scrollIntoViewIfNeeded();
+    await shot("API-33-01b-enter-blocked.png");
+    const bodyText = await text(page.locator("body"));
+    const messages = bodyText.match(/[^.]{0,80}Tavily API key is not set[^.]{0,40}\./g) ?? [];
+    console.log(`API-33 messages about the key on the setup page: ${JSON.stringify(messages)}`);
+    expect(messages.length, "the page names the missing key").toBeGreaterThan(0);
 
     // An out-of-range number is refused where it is typed, and cannot be saved.
     const save = page.locator(testId("application-configuration-save"));
@@ -142,11 +154,11 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     }
     await shot("API-33-02-invalid-number.png");
 
-    // Edits: the name, the tone, three sites, five leads and the key. Unsaved edits block Enter.
+    // Edits: the name, the tone, four sites, five leads and the key. Unsaved edits block Enter.
     await page.fill("#application-configuration-maxLeads", "5");
     await page.fill("#application-configuration-disclosureName", "Ryan");
     await page.selectOption("#application-configuration-draftTone", "short");
-    for (const label of ["Stack Overflow", "X", "LinkedIn", "dev.to", "Medium"]) await page.getByLabel(label, { exact: true }).uncheck();
+    for (const label of ["Stack Overflow", "Quora", "X", "LinkedIn", "dev.to"]) await page.getByLabel(label, { exact: true }).uncheck();
     expect(await enter.isDisabled(), "unsaved edits block Enter").toBe(true);
     await page.click(testId("application-configuration-secret-replace-tavilyApiKey"));
     const secretInput = page.locator('input[type="password"]');
@@ -163,12 +175,15 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // What the node stored is what the user edited, and the application reads the same.
     const view = (await environment.node.rest("GET", `/applications/${encodeURIComponent(environment.applicationId)}/configuration`)).body as Json;
     const state = (name: string): Json => view.fields.find((entry: Json) => entry.field.key === name).state;
+    expect(view.readiness).toEqual({ status: "READY", issues: [] });
     expect(state("disclosureName").value).toBe("Ryan");
     expect(state("draftTone").value).toBe("short");
-    expect(state("platforms").value).toEqual(["reddit", "hackernews", "indiehackers"]);
+    expect(state("platforms").value).toEqual(["reddit", "hackernews", "indiehackers", "medium"]);
     expect(state("maxLeads").value).toBe(5);
     expect(state("tavilyApiKey")).toEqual({ kind: "SECRET", secretState: "SET" });
-    expect(await environment.query("getSettings")).toMatchObject({ draftTone: "short", disclosureName: "Ryan", maxLeads: 5, tavilyKey: "set", searchMode: "tavily" });
+    expect(await environment.query("getSettings")).toEqual({
+      draftTone: "short", disclosureName: "Ryan", platforms: ["reddit", "hackernews", "indiehackers", "medium"], maxLeads: 5, tavilyKey: "set",
+    });
 
     // A reload shows what was saved, the key only as Set.
     await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
@@ -178,20 +193,22 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Set");
   }, 600_000);
 
-  it("API-34: a search in the page shows its progress, then checked leads, a company and drafts that follow the settings; decisions are saved", async () => {
+  it("API-34: a search in the page shows its progress, then leads with their kind and quote label, a company and drafts that follow the settings; decisions are saved", async () => {
     environment.tavily.setBehavior(answerFromCorpus);
-    const profileGate = gate();
+    const pageGate = gate();
     const finishGate = gate();
     const leads = [
-      { url: POSTS.redditAsk.url, platform: "reddit", title: POSTS.redditAsk.title, quote: quoteOf(POSTS.redditAsk, 5, 12), reason: "Asks for exactly this", score: 9 },
-      { url: POSTS.redditPain.url, platform: "reddit", title: POSTS.redditPain.title, quote: "emails back and forth to agree one call is a nightmare", reason: "Describes the pain", score: 8 },
-      { url: POSTS.hnAsk.url, platform: "hackernews", title: POSTS.hnAsk.title, quote: quoteOf(POSTS.hnAsk, 4, 12), reason: "Wants self hosting", score: 7 },
+      { url: POSTS.redditAsk!.url, platform: "reddit", title: POSTS.redditAsk!.title, quote: quoteOf(POSTS.redditAsk!, 5, 12), reason: "Asks for exactly this", score: 9, kind: "asking" },
+      { url: POSTS.redditPain!.url, platform: "reddit", title: POSTS.redditPain!.title, quote: "emails back and forth to agree one call is a nightmare", reason: "Describes the pain", score: 8, kind: "complaining" },
+      { url: POSTS.hnAsk!.url, platform: "hackernews", title: POSTS.hnAsk!.title, quote: quoteOf(POSTS.hnAsk!, 4, 12), reason: "Wants self hosting", score: 7, kind: "asking" },
+      { url: POSTS.mediumTutorial!.url, platform: "medium", title: POSTS.mediumTutorial!.title, quote: quoteOf(POSTS.mediumTutorial!, 0, 10), reason: "Teaches booking pages", score: 6, kind: "article" },
     ];
     environment.model.setScript(playSteps([
-      heldBy(profileGate, callTool("submit_profile", PROFILE)),
+      heldBy(pageGate, callTool("read_web_page", { url: "https://cal.com/" })),
+      after(300, callTool("submit_profile", PROFILE_WITH_SITE)),
       after(300, callTool("search_tavily", { query: "scheduling tool double booking", scope: "posts" })),
       heldBy(finishGate, callTool("submit_leads", { queriesRun: ["scheduling tool double booking"], leads })),
-      () => callTool("submit_companies", { companies: [{ name: "Northwind Studio", reason: "Hiring a customer success lead to own onboarding calls", signal: "hiring", sourceUrl: POSTS.companyHiring.url, website: "https://northwind.example" }] }),
+      () => callTool("submit_companies", { companies: [{ name: "Northwind Studio", reason: "Hiring a customer success lead to own onboarding calls", signal: "hiring", sourceUrl: POSTS.companyHiring!.url, website: "https://northwind.example" }] }),
       () => callTool("submit_drafts", { drafts: leads.map((lead, index) => ({ leadUrl: lead.url, text: `Reply ${index + 1}. ${DISCLOSURE}` })) }),
       () => closing,
     ]));
@@ -199,9 +216,11 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await openSetup();
     await enterApplication();
     await shot("API-34-01-page-before-search.png");
-    const settingsLine = await text(app().locator("#settings"));
-    for (const part of ["Short drafts", "3 of 8 sites", "up to 5 leads", "Tavily search", "disclosure as Ryan"]) expect(settingsLine, part).toContain(part);
+    const settingsLine = await text(app().locator("#settings .settings-line"));
+    expect(settingsLine).toBe("New searches use: Short drafts · 4 of 9 sites · up to 5 leads · Tavily key set · disclosure as Ryan Change them in the Configure panel.");
     expect(settingsLine, "the key itself is never shown").not.toContain(key);
+    expect(await app().locator("#settings .settings-problem").count(), "no problem line while the key and the sites are set").toBe(0);
+    expect(await app().locator("#start-button").isEnabled()).toBe(true);
 
     await startFromPage("cal.com");
     // Progress: the running state and the stage are visible until the search is done (AC-009).
@@ -209,7 +228,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await text(app().locator(".stepper .step.active"))).toContain("Reading the product");
     expect(await app().getByRole("button", { name: "Stop" }).isVisible()).toBe(true);
     await shot("API-34-02-running-reading.png");
-    profileGate.release();
+    pageGate.release();
     await app().locator(".stepper .step.active", { hasText: "Finding posts" }).waitFor({ timeout: 60_000 });
     await shot("API-34-03-running-finding.png");
     finishGate.release();
@@ -217,19 +236,21 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await app().locator(".progress-head").count(), "no progress card once done").toBe(0);
     await shot("API-34-04-done.png");
 
-    // The results: profile, leads best first with the quote label, the company, drafts.
+    // The results: profile, leads best first with the kind and the quote label, the company, drafts.
     expect(await text(app().locator(".detail-title"))).toBe("cal.com");
     expect(await text(app().locator(".search-settings"))).toContain("Short drafts");
     expect(await app().locator("h2", { hasText: "Cal.com" }).count()).toBeGreaterThan(0);
-    expect(await app().locator("article.lead").count()).toBe(3);
-    expect(await app().locator(".score").allInnerTexts()).toEqual(["9", "8", "7"]);
-    expect(await app().locator("[data-quote-check]").evaluateAll((nodes: Element[]) => nodes.map((node) => node.getAttribute("data-quote-check")))).toEqual(["verified", "unverified", "verified"]);
-    expect(await app().locator("article.lead a.lead-title").first().getAttribute("href")).toBe(POSTS.redditAsk.url);
+    expect(await app().locator("article.lead").count()).toBe(4);
+    expect(await app().locator(".score").allInnerTexts()).toEqual(["9", "8", "7", "6"]);
+    expect(await app().locator(".lead-kind").evaluateAll((nodes: Element[]) => nodes.map((node) => [node.getAttribute("data-kind"), (node.textContent ?? "").trim()])))
+      .toEqual([["asking", "Asking for help"], ["complaining", "Complaining"], ["asking", "Asking for help"], ["article", "Article"]]);
+    expect(await app().locator("[data-quote-check]").evaluateAll((nodes: Element[]) => nodes.map((node) => node.getAttribute("data-quote-check")))).toEqual(["verified", "unverified", "verified", "verified"]);
+    expect(await app().locator("article.lead a.lead-title").first().getAttribute("href")).toBe(POSTS.redditAsk!.url);
     expect(await app().locator("article.company").count()).toBe(1);
     expect(await text(app().locator("article.company"))).toContain("Northwind Studio");
-    expect(await app().locator("article.draft").count()).toBe(3);
+    expect(await app().locator("article.draft").count()).toBe(4);
     for (const draft of await app().locator(".draft-text").allInnerTexts()) expect(draft).toContain("disclosure:");
-    expect(await text(app().locator(".draft-list").locator("xpath=..").locator(".section-head"))).toContain("0 of 3 approved · nothing is sent or posted by Lead Radar");
+    expect(await text(app().locator(".draft-list").locator("xpath=..").locator(".section-head"))).toContain("0 of 4 approved · nothing is sent or posted by Lead Radar");
 
     // Decisions: approve one, edit and approve one, reject one, copy one.
     const drafts = app().locator("article.draft");
@@ -291,8 +312,8 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await app().locator(".alert", { hasText: "The Tavily search stopped this search" }).waitFor({ timeout: 60_000 });
     const alert = await text(app().locator(".alert"));
     expect(alert).toContain("The Tavily search stopped this search");
-    expect(alert).toContain("Check your Tavily key and credits in Lead Radar's Configure settings");
-    expect(alert).toContain("Tavily refused your API key.");
+    expect(alert).toContain("Check your Tavily key and credits in Lead Radar's Configure settings. Then start the search again.");
+    expect(alert).toContain("Tavily refused your API key. Replace it in Lead Radar's settings.");
     expect(alert).not.toContain("UPSTREAM-TEXT-MUST-NOT-SHOW");
     expect(alert).not.toMatch(/\bat \S+\.(ts|js):\d+/);
     expect(await app().locator("#start-button").isEnabled(), "the page stays usable").toBe(true);
@@ -310,6 +331,57 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     held.release();
     await shot("API-35-03-stopped.png");
   }, 900_000);
+
+  it("API-39: the page without the Tavily key or without a site: the start button is off, the problem line and the key-state line say why, and both come back with the setting", async () => {
+    const lineOf = async (): Promise<string> => text(app().locator("#settings .settings-line"));
+    const problems = async (): Promise<string[]> => (await app().locator("#settings .settings-problem").allInnerTexts()).map((entry: string) => entry.replace(/\s+/g, " ").trim());
+    // The page re-reads the settings when its window gets the focus back, as after the Configure panel was used.
+    const refocus = async (): Promise<void> => {
+      await app().locator("body").evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    expect(await lineOf()).toContain("Tavily key set");
+    expect(await problems()).toEqual([]);
+    expect(await app().locator("#start-button").isEnabled()).toBe(true);
+
+    // The key is removed (the user clears it in the Configure panel): the button goes off and the page says what to do.
+    await environment.configure([{ key: "tavilyApiKey", action: "CLEAR" }]);
+    await refocus();
+    await waitFor("the start button to go off", async () => app().locator("#start-button").isDisabled());
+    expect(await lineOf()).toContain("Tavily key not set");
+    expect(await lineOf()).not.toContain("Tavily key set");
+    expect(await problems()).toEqual([KEY_NOT_SET_LINE]);
+    await shot("API-39-01-no-key.png");
+    // A search was not started by the click on a disabled button, and Lead Radar made no call to the model or to Tavily.
+    const searchesBefore = ((await environment.query("listSearches")) as Json[]).length;
+    const modelBefore = environment.model.requests.length;
+    await app().locator("#target").fill("a target while there is no key");
+    await app().locator("#start-button").click({ force: true, timeout: 2_000 }).catch(() => undefined);
+    await sleep(1_000);
+    expect(((await environment.query("listSearches")) as Json[]).length).toBe(searchesBefore);
+    expect(environment.model.requests.length).toBe(modelBefore);
+
+    // The key comes back: the button, the line and the problem line follow.
+    await environment.configure([{ key: "tavilyApiKey", action: "SET_SECRET", secret: key }]);
+    await refocus();
+    await waitFor("the start button to come back", async () => app().locator("#start-button").isEnabled());
+    expect(await lineOf()).toContain("Tavily key set");
+    expect(await problems()).toEqual([]);
+
+    // No site chosen: the button stays on, the problem line says to choose one, and the refusal reaches the form.
+    await environment.configure([{ key: "platforms", action: "SET_VALUE", value: [] }]);
+    await refocus();
+    await waitFor("the problem line about the sites", async () => (await problems()).length === 1);
+    expect(await problems()).toEqual([NO_SITE_LINE]);
+    expect(await lineOf()).toContain("0 of 9 sites");
+    await app().locator("#start-button").click();
+    await app().locator("#form-error").filter({ hasText: NO_SITE_REFUSAL }).waitFor({ timeout: 30_000 });
+    await shot("API-39-02-no-site.png");
+    expect(((await environment.query("listSearches")) as Json[]).length).toBe(searchesBefore);
+    await environment.configure([{ key: "platforms", action: "SET_VALUE", value: ["reddit", "hackernews", "indiehackers", "medium"] }]);
+    await refocus();
+    await waitFor("the problem line to go", async () => (await problems()).length === 0);
+    expect(await lineOf()).toContain("4 of 9 sites");
+  }, 300_000);
 
   it("API-36: nothing the browser saw or stored holds the key, and the page's browser errors are none", async () => {
     await sleep(500);
@@ -334,8 +406,12 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // Responses with an error status: the node's own refusals "database is locked" (its storage check does not wait for
     // a writer, follow-up FU-005) are counted and reported; any other error status is a failure.
     const refusals = responsesSeen.filter((response) => response.status === 500 && /database is locked/.test(response.body));
-    const other = responsesSeen.filter((response) => response.status >= 400 && !refusals.includes(response) && !/favicon/.test(response.url));
-    console.log(`API-36: ${responsesSeen.length} responses, ${refusals.length} refused by the node itself with "database is locked" (FU-005), ${other.length} other errors`);
+    // The one refusal the journey caused on purpose: API-39 starts a search with no site chosen, and a refused command reaches the
+    // page as HTTP 500 with Lead Radar's message.
+    const intended = responsesSeen.filter((response) => response.status === 500 && /backend\/commands\/startSearch$/.test(response.url) && response.body.includes(NO_SITE_REFUSAL));
+    expect(intended, "API-39's refused startSearch").toHaveLength(1);
+    const other = responsesSeen.filter((response) => response.status >= 400 && !refusals.includes(response) && !intended.includes(response) && !/favicon/.test(response.url));
+    console.log(`API-36: ${responsesSeen.length} responses, ${refusals.length} refused by the node itself with "database is locked" (FU-005), ${intended.length} intended refusal, ${other.length} other errors`);
     expect(other.map((response) => `${response.status} ${response.url}`)).toEqual([]);
     // Browser errors: none from the application's page. Two kinds come from outside it and are listed, not failed:
     // the node's refusals above (the browser logs each as a failed resource) and Studio's own runtime-availability call.

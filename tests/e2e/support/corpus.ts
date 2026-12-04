@@ -1,7 +1,6 @@
-// NOT UPDATED FOR DESIGN SR-008 (Tavily required, no runtime mode, lead kind, read_web_page): this file still has the SR-006 shape and is rewritten by API/E2E (design Removal Plan). See implementation-handoff.md, IR-006.
 // A small, fixed set of fictional public posts. Real Tavily returns this shape; the content is what a lead's quote is
-// checked against, so the scripted model copies a quote from here (verified), alters one (unverified) or cites a page
-// no search returned (unchecked).
+// checked against, so the scripted model copies a quote from here (verified) or alters one (unverified). A lead may
+// cite only a url one of the search's `posts` queries returned, and only when a result for it does not name the product.
 import type { CorpusPost } from "./tavily-stub.js";
 
 export const POSTS: Record<string, CorpusPost> = {
@@ -44,6 +43,19 @@ export const POSTS: Record<string, CorpusPost> = {
     title: "someone on X",
     content: "scheduling links that cannot see my real calendar are useless",
   },
+  /** A post that names the product: a lead from it is refused ("already names the product"). */
+  namesProduct: {
+    url: "https://www.reddit.com/r/SaaS/comments/lr0005/we_moved_our_booking_to_cal_com/",
+    title: "We moved our booking to Cal.com",
+    content: "After a month with Cal.com our no-shows dropped. Happy to share how we set it up.",
+  },
+  /** A page on the product's own site: a lead or a company source on it is refused ("the product's own site"). */
+  ownSitePricing: {
+    url: "https://cal.com/pricing",
+    title: "Pricing | Cal.com",
+    content: "Cal.com is free for individuals. Teams pay per seat.",
+  },
+  /** A post on a discussion site, found only by a `news` or `web` search: a company source. */
   companyHiring: {
     url: "https://www.indiehackers.com/post/lr0004-we-are-hiring-our-first-customer-success-lead",
     title: "We are hiring our first customer success lead",
@@ -51,12 +63,14 @@ export const POSTS: Record<string, CorpusPost> = {
   },
 };
 
-export const ALL_POSTS: CorpusPost[] = Object.values(POSTS);
 export const PRODUCT_PAGE: CorpusPost = {
   url: "https://cal.com/",
   title: "Cal.com | Scheduling infrastructure for absolutely everyone",
   content: "Cal.com is open source scheduling software that lets people book time with you without the back and forth.",
 };
+
+/** Everything the stand-in can return: the posts and the product's own home page (a `site` search and a page read find it). */
+export const ALL_POSTS: CorpusPost[] = [...Object.values(POSTS), PRODUCT_PAGE];
 
 /** A sentence of a post's content, to copy as a verbatim quote. */
 export const quoteOf = (post: CorpusPost, from = 0, words = 14): string => post.content.split(/\s+/).slice(from, from + words).join(" ");
