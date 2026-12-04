@@ -63,7 +63,7 @@ const nothingFound = (search: SearchDetail, actions: Actions): HTMLElement =>
   h(
     "div",
     { class: "nothing-found" },
-    h("p", { class: "empty" }, "No public posts found for this target."),
+    h("p", { class: "empty" }, "No matching public posts found"),
     search.queriesRun && search.queriesRun.length > 0 &&
       h("div", {}, h("h3", {}, "Queries tried"), h("ul", { class: "queries" }, search.queriesRun.map((query) => h("li", {}, query)))),
     h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.runAgain(search.target) }, "Run again"),

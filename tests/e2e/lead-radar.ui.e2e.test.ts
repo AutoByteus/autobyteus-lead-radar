@@ -272,7 +272,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await startFromPage("a product nobody posts about");
     await waitForEnded("a product nobody posts about", "done", 1);
     await app().locator(".nothing-found").waitFor({ timeout: 60_000 });
-    expect(await text(app().locator(".nothing-found"))).toContain("No public posts found for this target.");
+    expect(await text(app().locator(".nothing-found"))).toContain("No matching public posts found");
     expect(await app().locator(".queries li").allInnerTexts()).toEqual(["nothing matches this", "nor this"]);
     await shot("API-35-01-nothing-found.png");
     const before = await app().locator(".history-item").count();
