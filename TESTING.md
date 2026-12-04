@@ -81,9 +81,14 @@ Build-input paths (a change to any of them requires this proof): `package.json`,
 - Live runs (a real model; none of this runs in CI or `npm test`): `tests/e2e/live/live-run.mjs` starts a built node on its own
   port and data folder and runs one search with no Tavily key. A model id moves the slot to the native runtime with a model
   on an LM Studio host; `codex-default` keeps the package default and links the Codex login into a throwaway
-  `CODEX_HOME`. `tests/e2e/live/lm-proxy.mjs` in front of the host records what the model is sent and answers. A Codex run
-  spends the account's quota and fails with the provider's usage-limit message when it is spent; read the reset time from
-  that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools or
+  `CODEX_HOME`. On the native runtime with no search provider a real model ends the search `no_web_search` (it reports the
+  missing search itself); on Codex the runtime's own web search finds real public posts, whose quotes show as `unchecked`.
+  `tests/e2e/live/live-full-run.ts` (`npx vite-node`) runs a search on the native runtime with a real model to leads and
+  drafts: a synthetic key goes into the vault and the one call to Tavily goes to the stand-in over the fictional corpus,
+  so the quotes are `verified`; it needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE`, and prints whether the
+  synthetic key appears anywhere in the node's output or answers. `tests/e2e/live/lm-proxy.mjs` in front of the host
+  records what the model is sent and answers. A Codex run spends the account's quota and fails with the provider's
+  usage-limit message when it is spent; read the reset time from that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools or
   environment: it is assigned to the validation (a throwaway home, or the test vault) or the check is `Not Tested`.
 
 ## After A Merge And Whole Suites
@@ -106,8 +111,9 @@ AutoByteus branch the release targets.
 - Never print or store a credential. Evidence files hold no key value; the byte search reports file names only.
 - The application's SQLite connections must wait for a writer (a busy timeout): the node reads the same files (its storage check on
   every backend call) while the application commits, and a connection that does not wait fails the tool call or the status
-  write. The suite's database-contention cases (API-31, API-32) prove it; a new connection to the application's database goes
-  through `withAppDatabase`.
+  write. Two halves prove it: `tests/busy-database.test.ts` runs in CI and `npm test` (a reader in another process holds the
+  database while a tool write and a failure write wait for it), and the real-node cases API-31 and API-32 prove it against a built node; a new
+  connection to the application's database goes through `withAppDatabase`.
 - The suite reads the node's SQLite files read-only and retries a read that meets a lock. The node's own storage check
   does not wait for a writer, so the suite counts how many reads the node refused and does not treat them as failures.
 

@@ -50,9 +50,11 @@ try {
   while ((Date.now() - t0) / 1000 < Number(WAIT)) {
     await new Promise((r) => setTimeout(r, 4000));
     const d = await q('getSearch', { searchId: sid }); const r = d.body?.result;
-    const line = `${r?.status} stage=${r?.stage} kind=${r?.failureKind ?? '-'} leads=${r?.leads?.length ?? 0} companies=${r?.companies?.length ?? 0} drafts=${r?.drafts?.length ?? 0}`;
+    const line = `${r?.status} stage=${r?.stage} kind=${r?.failureKind ?? '-'} leads=${r?.leads?.length ?? 0} companies=${r?.companies?.length ?? 0} drafts=${(r?.leads ?? []).filter((l) => l.draft).length}`;
     if (line !== last) { console.log(stamp(), line); last = line; }
-    if (r && r.status !== 'running') { console.log('FINAL', JSON.stringify({ status: r.status, stage: r.stage, failureKind: r.failureKind, failureMessage: r.failureMessage, profile: r.profile ?? null, leads: r.leads?.length, drafts: r.drafts?.length }, null, 1).slice(0, 2500)); break; }
+    if (r && r.status !== 'running') { console.log('FINAL', JSON.stringify({ status: r.status, stage: r.stage, failureKind: r.failureKind, failureMessage: r.failureMessage, profile: r.profile ?? null, leads: r.leads?.length, companies: r.companies?.length, drafts: (r.leads ?? []).filter((l) => l.draft).length }, null, 1).slice(0, 2500));
+    for (const lead of (r.leads ?? []).slice(0, 8)) console.log('lead', JSON.stringify({ score: lead.score, quoteCheck: lead.quoteCheck, url: lead.url, quote: String(lead.quote ?? '').slice(0, 90), draft: lead.draft ? String(lead.draft.text).slice(0, 140) : null }));
+    for (const company of (r.companies ?? []).slice(0, 3)) console.log('company', JSON.stringify(company).slice(0, 200)); break; }
   }
   if (last.startsWith('running')) console.log(stamp(), 'TIMED OUT while still running');
 } catch (e) { console.log('ERR', e); }
