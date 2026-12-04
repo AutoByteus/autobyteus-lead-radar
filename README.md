@@ -34,6 +34,8 @@ Lead Radar runs one agent on **your own** runtime and model. It needs a model th
 | **Claude** | A Claude login in AutoByteus |
 | **AutoByteus** with an API-key model, for example a model from [Nebius Token Factory](https://tokenfactory.nebius.com) added as a custom OpenAI-compatible provider | The provider's key in AutoByteus Settings |
 
+Until AutoByteus fixes it (autobyteus-55), Lead Radar's setup page opens only on a node signed in to Codex; after it, any runtime.
+
 ### 2. Your Tavily API key (required)
 
 1. Create a free account at [tavily.com](https://tavily.com) and copy your API key from its dashboard.
