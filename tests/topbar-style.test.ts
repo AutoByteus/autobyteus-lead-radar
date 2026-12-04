@@ -15,4 +15,8 @@ describe("the header keeps clear of the host's floating configure button", () =>
   it("lets the pill wrap its text at narrow widths, so it fits beside the button", () => {
     expect(css).toMatch(/@media \(max-width: 560px\) \{[^@]*\.topbar \.pill \{ white-space: normal;/);
   });
+
+  it("keeps the search box's height when the search form becomes a column (API-41)", () => {
+    expect(css).toMatch(/@media \(max-width: 560px\) \{[^@]*\.search \{ flex-direction: column; \}[^@]*\.search input \{ flex: none;/);
+  });
 });
