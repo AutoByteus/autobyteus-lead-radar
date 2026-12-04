@@ -29,12 +29,14 @@ export type TavilyStub = {
 };
 
 const hostOf = (url: string): string => new URL(url).hostname.replace(/^www\./, "");
+/** A page is the same page with or without a closing slash ("https://cal.com" and "https://cal.com/"), as for the real service. */
+const samePage = (a: string, b: string): boolean => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
 /** The answer a real Tavily gives: the corpus posts on the requested domains, in Tavily's response shape. */
 export const answerFromCorpus: TavilyBehavior = (call, corpus) => {
   if (call.path === "/extract") {
     const urls = Array.isArray(call.body.urls) ? (call.body.urls as string[]) : [];
-    const page = corpus.find((post) => post.url === urls[0]);
+    const page = corpus.find((post) => typeof urls[0] === "string" && samePage(post.url, urls[0]));
     return {
       status: 200,
       body: { results: urls.length ? [{ url: urls[0], raw_content: page ? `${page.title}\n\n${page.content}` : "" }] : [], failed_results: [], response_time: 0.5, request_id: `stub-${call.index}` },
