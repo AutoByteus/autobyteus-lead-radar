@@ -15,7 +15,7 @@ Searches and their results are kept on your machine, listed in the app, and open
 
 ## Install
 
-You need **AutoByteus v1.5.15-beta.10 or later** (earlier versions are not supported), with **Applications** turned on. A new AutoByteus node has it off: switch it on in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+You need **AutoByteus v1.5.15-beta.14 or later** (earlier versions are not supported), with **Applications** turned on. A new AutoByteus node has it off: switch it on in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
 
 - **From the list:** open Settings → Applications. Lead Radar appears under the available applications once the list carries it. Choose **Install**.
 - **From a file:** download `lead-radar-<version>.tar.gz` from this repository's Releases page, then choose Settings → Applications → **Install it yourself → From a file**. AutoByteus tells you it has not checked the file, then runs its package checks.
@@ -33,8 +33,6 @@ Lead Radar runs one agent on **your own** runtime and model. It needs a model th
 | **Codex** (the default, `gpt-5.6-luna`) | A ChatGPT login in AutoByteus |
 | **Claude** | A Claude login in AutoByteus |
 | **AutoByteus** with an API-key model, for example a model from [Nebius Token Factory](https://tokenfactory.nebius.com) added as a custom OpenAI-compatible provider | The provider's key in AutoByteus Settings |
-
-Until AutoByteus fixes it (autobyteus-55), Lead Radar's setup page opens only on a node signed in to Codex; after it, any runtime.
 
 ### 2. Your Tavily API key (required)
 
