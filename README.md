@@ -15,7 +15,7 @@ Searches and their results are kept on your machine, listed in the app, and open
 
 ## Install
 
-You need **AutoByteus v1.5.15-beta.14 or later** (earlier versions are not supported), with **Applications** turned on. A new AutoByteus node has it off: switch it on in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+You need **AutoByteus v1.5.16-beta.2 or later** (earlier versions are not supported; deleting a search needs it), with **Applications** turned on. A new AutoByteus node has it off: switch it on in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
 
 - **From the list:** open Settings → Applications. Lead Radar appears under the available applications once the list carries it. Choose **Install**.
 - **From a file:** download `lead-radar-<version>.tar.gz` from this repository's Releases page, then choose Settings → Applications → **Install it yourself → From a file**. AutoByteus tells you it has not checked the file, then runs its package checks.
