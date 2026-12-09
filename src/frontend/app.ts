@@ -28,6 +28,8 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     detail: null as SearchDetail | null,
     editingDraftId: null as string | null,
     editText: "",
+    /** A delete is in progress: its button waits, so it cannot be pressed twice. */
+    deleting: false,
   };
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -47,7 +49,8 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
   };
 
   const drawDetail = (): void =>
-    renderDetail(elements.detail, state.detail, { editingDraftId: state.editingDraftId, editText: state.editText, now: Date.now() }, actions);
+    renderDetail(elements.detail, state.detail,
+      { editingDraftId: state.editingDraftId, editText: state.editText, now: Date.now(), deleting: state.deleting }, actions);
   const drawHistory = (): void => renderHistory(elements.history, state.searches, state.selectedSearchId, select);
 
   /** A search cannot start without the Tavily key: the button waits for it, and the settings line says why. */
@@ -83,6 +86,25 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     drawHistory();
     drawDetail();
     await refreshDetail();
+  };
+
+  /** Shows the newest search, or the empty state when there is none. */
+  const selectFirst = async (): Promise<void> => {
+    const [latest] = state.searches;
+    if (latest) {
+      await select(latest.searchId);
+      return;
+    }
+    state.selectedSearchId = null;
+    state.detail = null;
+    drawHistory();
+    drawDetail();
+  };
+
+  /** After the list was read: a shown search that is gone (deleted here or in another window) gives way to the first. */
+  const reconcileSelection = async (changed: string | null): Promise<void> => {
+    if (state.selectedSearchId && !state.searches.some((search) => search.searchId === state.selectedSearchId)) await selectFirst();
+    else if (changed !== null && changed === state.selectedSearchId) await refreshDetail();
   };
 
   // The one place a failed backend call becomes visible: a toast, so the page stays usable.
@@ -126,6 +148,24 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
 
   const actions: Actions = {
     stopSearch: (searchId) => void guarded(() => backend.command("stopSearch", { searchId })),
+    deleteSearch: (search) => {
+      if (state.deleting) return;
+      const stopped = search.status === "running" ? " The search is stopped first." : "";
+      const question = `Delete the search for ${search.target}?${stopped} Its leads, drafts and the agent's run are deleted. This can't be undone.`;
+      if (!window.confirm(question)) return;
+      state.deleting = true;
+      drawDetail();
+      void guarded(async () => {
+        try {
+          await backend.command("deleteSearch", { searchId: search.searchId });
+          await refreshList();
+          await reconcileSelection(null);
+        } finally {
+          state.deleting = false;
+          drawDetail();
+        }
+      });
+    },
     runAgain: (target) => {
       elements.target.value = target;
       void startSearch(target);
@@ -170,7 +210,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     const changed = (message.payload as { searchId?: string } | null)?.searchId;
     void guarded(async () => {
       await refreshList();
-      if (changed === state.selectedSearchId) await refreshDetail();
+      await reconcileSelection(changed ?? null);
     });
   });
 
@@ -182,9 +222,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
 
   void guarded(async () => {
     await Promise.all([refreshSettings(), refreshList()]);
-    const [latest] = state.searches;
-    if (latest) await select(latest.searchId);
-    else drawDetail();
+    await selectFirst();
   });
 };
 

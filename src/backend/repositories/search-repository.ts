@@ -177,6 +177,19 @@ export const createSearchRepository = (db: DatabaseSync) => ({
       .run(finishedAt, searchId);
   },
 
+  /**
+   * Deletes one search with everything it stored: its drafts (through its leads), leads, companies, Tavily results and
+   * queries, then the search row. Run it in a write transaction; a search with no rows deletes nothing.
+   */
+  deleteSearch(searchId: string): void {
+    db.prepare(`DELETE FROM drafts WHERE lead_id IN (SELECT lead_id FROM leads WHERE search_id = ?)`).run(searchId);
+    db.prepare(`DELETE FROM leads WHERE search_id = ?`).run(searchId);
+    db.prepare(`DELETE FROM companies WHERE search_id = ?`).run(searchId);
+    db.prepare(`DELETE FROM tavily_results WHERE search_id = ?`).run(searchId);
+    db.prepare(`DELETE FROM tavily_queries WHERE search_id = ?`).run(searchId);
+    db.prepare(`DELETE FROM searches WHERE search_id = ?`).run(searchId);
+  },
+
   /** The only writer of `failed`, for every failure kind. */
   fail(input: { searchId: string; kind: FailureKind; message: string; finishedAt: string }): boolean {
     const result = db

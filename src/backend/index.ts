@@ -9,6 +9,7 @@ import { submitProfile } from "./agent-tools/submit-profile.js";
 import type { DraftDecision } from "./domain/lead-radar-model.js";
 import { onRunEnded } from "./event-handlers/on-run-ended.js";
 import { createDraftDecisionService } from "./services/draft-decision-service.js";
+import { createSearchDeletionService } from "./services/search-deletion-service.js";
 import { createSearchLaunchService } from "./services/search-launch-service.js";
 import { createSearchLifecycleService } from "./services/search-lifecycle-service.js";
 import { createSearchReadService } from "./services/search-read-service.js";
@@ -30,6 +31,10 @@ export default defineApplication({
       createSearchLaunchService(context).start((input as { target: string }).target),
     stopSearch: (input, context) =>
       createSearchLifecycleService(context).stop((input as { searchId: string }).searchId),
+    deleteSearch: async (input, context) => {
+      await createSearchDeletionService(context).delete((input as { searchId: string }).searchId);
+      return null;
+    },
     saveDraftEdit: (input, context) =>
       createDraftDecisionService(context).saveDraftEdit(input as { draftId: string; text: string }),
     setDraftDecision: (input, context) =>

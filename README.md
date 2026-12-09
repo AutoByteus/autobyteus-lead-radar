@@ -62,6 +62,10 @@ You can change the settings later in the app's Configure panel. A search keeps t
 
 If nothing is found, the page lists the queries the agent tried and offers **Run again**.
 
+**Delete** removes a search you no longer want, in any state, after you confirm: its leads, drafts and companies, and the
+agent's run in AutoByteus (a running search is stopped first). It cannot be undone. If AutoByteus cannot delete the run
+yet, the search stays as it was and the page says why.
+
 ### Quote labels
 
 | Label | Meaning |

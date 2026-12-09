@@ -51,6 +51,7 @@ export const createFakeAppContext = () => {
   const calls = {
     startAgent: [] as Array<{ launchRequestId: string; text: string | undefined }>,
     terminate: [] as string[],
+    delete: [] as string[],
     subscribe: [] as string[],
     unsubscribe: [] as string[],
     notifications: [] as Array<{ topic: string; payload: unknown }>,
@@ -62,6 +63,8 @@ export const createFakeAppContext = () => {
     /** When startAgent throws, the framework may already have made the binding. */
     bindingBeforeStartAgentThrows: false,
     subscribeError: null as Error | null,
+    /** What `agentExecution.delete` rejects with (AutoByteus refused or failed the run's delete); the binding then stays. */
+    deleteError: null as Error | null,
     /** What `configuration.read()` returns; tests replace it to change the user's settings. */
     snapshot: DEFAULT_SNAPSHOT as ApplicationConfigurationSnapshot,
     /** What `configuration.resolveSecret("tavilyApiKey")` gives, or the error code it fails with. */
@@ -130,6 +133,11 @@ export const createFakeAppContext = () => {
         const ended = { ...binding, status: "TERMINATED" as const };
         bindings.set(bindingId, ended);
         return ended;
+      },
+      delete: async (bindingId) => {
+        calls.delete.push(bindingId);
+        if (behavior.deleteError) throw behavior.deleteError;
+        bindings.delete(bindingId);
       },
       get: async (bindingId) => bindings.get(bindingId) ?? null,
       list: async (filter) => [...bindings.values()].filter((binding) => !filter?.status || binding.status === filter.status),

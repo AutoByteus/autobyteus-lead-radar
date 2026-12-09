@@ -40,6 +40,14 @@ Main flows:
   only.
 - **Lifecycle.** Run events, the stream's turn end and the worker start close
   any search still running, so none stays running forever.
+- **Delete.** The page calls `deleteSearch` after the user confirms. The
+  search's run goes first, through AutoByteus (`agentExecution.delete` stops a
+  running one and deletes its binding, run, folder and memory), then the watch
+  of its run ends, then the search's rows go in one write transaction, then the
+  page is told. A refused run delete leaves the search untouched; rows that fail
+  after the run was deleted leave the search listed, and deleting again
+  completes. A late run event of a deleted search changes nothing (every status
+  write is a conditional `UPDATE`).
 
 ## Terminology
 
@@ -70,7 +78,8 @@ The app's words, used the same in code, tables, tools and UI.
 - **One owner per rule.** Each rule lives in one service: settings in
   `SearchSettingsService`, Tavily and the key in `TavilySearchService`, results
   in `SearchResultService`, the search state machine in
-  `SearchLifecycleService`. Handlers and the page never repeat a rule.
+  `SearchLifecycleService`, deleting a search in `SearchDeletionService`.
+  Handlers and the page never repeat a rule.
 - **The model never names a search.** App tools identify the search by the
   caller binding, never by an ID the model passes.
 - **Settings are fixed per search.** Read the user's configuration only through

@@ -4,11 +4,12 @@ import type { DraftDecision, SearchDetail, SearchListItem, SettingsSummary } fro
 export type { DraftDecision, SearchDetail, SearchListItem, SettingsSummary };
 
 /** What the user is doing on the page right now (not stored anywhere). */
-export type DetailUi = { editingDraftId: string | null; editText: string; now: number };
+export type DetailUi = { editingDraftId: string | null; editText: string; now: number; deleting: boolean };
 
 /** What a click on the page asks the app to do. */
 export type Actions = {
   stopSearch: (searchId: string) => void;
+  deleteSearch: (search: SearchDetail) => void;
   runAgain: (target: string) => void;
   setDraftDecision: (draftId: string, decision: DraftDecision) => void;
   startEdit: (draftId: string, text: string) => void;
