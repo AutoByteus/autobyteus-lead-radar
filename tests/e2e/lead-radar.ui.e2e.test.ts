@@ -11,6 +11,9 @@
  *   API-34 a search in the page: kinds, quote labels, drafts and decisions (AC-006, AC-009, AC-013, AC-017)
  *   API-35 nothing found, a failure, Stop (AC-008, AC-014)
  *   API-39 the page without a key or a site: the start button, the problem line, the key-state line (AC-002, AC-013)
+ *   UI-80-01 Delete in the search detail: the question, Cancel, "Deleting…", the next search, a running search (autobyteus-80 UC-001)
+ *   UI-80-02 a search's run in Studio's run view: live, read-only, its end without reopening and after a reload, the Runs
+ *            list dot; Agent activity re-reads when the search is deleted (autobyteus-80 AC-007, AC-009, DS-006)
  *   API-36 what the browser saw never holds the key (AC-003)
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
@@ -23,7 +26,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POSTS, quoteOf } from "./support/corpus.js";
 import {
-  PROFILE, PROFILE_WITH_SITE, after, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
+  PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
   type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
@@ -58,8 +61,9 @@ const applicationUrl = (): string => `${web.url}/applications/${encodeURICompone
 /** The application's own page: an iframe inside Studio's immersive view. */
 const app = (): Json => page.frameLocator("iframe").first();
 const enterApplication = async (): Promise<void> => {
-  await page.getByRole("button", { name: "Enter application" }).click();
-  await page.waitForSelector(testId("application-immersive-phase"), { timeout: 120_000 });
+  // Studio's button reads "Enter" and an entered application shows in its full mode (since autobyteus-732).
+  await page.getByRole("button", { name: "Enter", exact: true }).click();
+  await page.waitForSelector(testId("application-full-mode"), { timeout: 120_000 });
   await app().locator("#target").waitFor({ timeout: 120_000 });
 };
 const openSetup = async (): Promise<void> => {
@@ -78,6 +82,48 @@ const waitForEnded = async (target: string, status: string, count: number): Prom
   });
 };
 const text = async (locator: Json): Promise<string> => ((await locator.innerText()) as string).replace(/\s+/g, " ").trim();
+/** The Tavily key is set and the application is entered (so a case also runs on its own). */
+const ensureEntered = async (): Promise<void> => {
+  environment.tavily.setBehavior(answerFromCorpus);
+  await environment.configure([{ key: "tavilyApiKey", action: "SET_SECRET", secret: key }]);
+  if (await app().locator("#target").isVisible().catch(() => false)) return;
+  await openSetup();
+  try {
+    await waitFor("Enter to open", async () => page.getByRole("button", { name: "Enter", exact: true }).isEnabled().catch(() => false), 60_000);
+  } catch (error) {
+    await shot("ensure-entered-failed.png");
+    console.log("ensureEntered buttons:", JSON.stringify(await page.getByRole("button").allInnerTexts()));
+    throw error;
+  }
+  await enterApplication();
+};
+/** A search's place in Lead Radar's list (the page lists them in the same order) and its record. */
+const searchOf = async (target: string): Promise<{ index: number; search: Json } | undefined> => {
+  const searches = (await environment.query("listSearches")) as Json[];
+  const index = searches.findIndex((search) => search.target === target);
+  return index < 0 ? undefined : { index, search: searches[index] };
+};
+const listed = async (searchId: string): Promise<boolean> => ((await environment.query("listSearches")) as Json[]).some((search) => search.searchId === searchId);
+/** The run of a search, from the binding the node keeps for it. */
+const runIdOf = async (searchId: string): Promise<string> => String((await waitFor("the search's run", () => bindingOf(environment, searchId))).agent_run_id);
+/** Answers the next confirm() the page asks (the application's page is an iframe; its dialogs reach the page). */
+const answerNextQuestion = (accept: boolean): Promise<string> =>
+  new Promise((resolve) => {
+    page.once("dialog", async (dialog: Json) => {
+      const message = dialog.message() as string;
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+      resolve(message);
+    });
+  });
+const deleteButton = (): Json => app().locator("#detail .detail-actions .btn-danger");
+const finishingScript = () => playSteps([
+  () => callTool("submit_profile", PROFILE),
+  () => callTool("search_tavily", { query: "posts about scheduling", scope: "posts" }),
+  () => callTool("submit_leads", { leads: [], queriesRun: ["posts about scheduling"] }),
+  () => callTool("submit_drafts", { drafts: [] }),
+  () => closing,
+]);
 
 describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", () => {
   beforeAll(async () => {
@@ -382,6 +428,178 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await waitFor("the problem line to go", async () => (await problems()).length === 0);
     expect(await lineOf()).toContain("4 of 9 sites");
   }, 300_000);
+
+  it("UI-80-01: Delete asks first; Cancel keeps the search; OK deletes it, waits as Deleting… and shows the next search; a running search is stopped first", async () => {
+    await ensureEntered();
+    environment.model.setScript(finishingScript());
+    await startFromPage("ui delete keep this one");
+    await waitForEnded("ui delete keep this one", "done", 1);
+    await startFromPage("ui delete this one");
+    await waitForEnded("ui delete this one", "done", 1);
+    const doomed = (await searchOf("ui delete this one"))!;
+    const doomedRun = await runIdOf(doomed.search.searchId);
+    const countBefore = await app().locator(".history-item").count();
+    await app().locator(".history-item").nth(doomed.index).click();
+    await waitFor("its detail", async () => (await text(app().locator("#detail .detail-title"))) === "ui delete this one");
+
+    // Cancel: nothing changes.
+    const cancelled = answerNextQuestion(false);
+    await deleteButton().click();
+    expect(await cancelled).toBe("Delete the search for ui delete this one? Its leads, drafts and the agent's run are deleted. This can't be undone.");
+    await sleep(1_000);
+    expect(await listed(doomed.search.searchId), "kept after Cancel").toBe(true);
+    expect(bindingOf(environment, doomed.search.searchId), "its run kept after Cancel").toBeDefined();
+    expect(await text(app().locator("#detail .detail-title"))).toBe("ui delete this one");
+    expect(await app().locator(".history-item").count()).toBe(countBefore);
+    await shot("UI-80-01-01-after-cancel.png");
+
+    // OK: the button waits as "Deleting…" (it cannot be pressed twice), then the search is gone and the next one is shown.
+    await app().locator("body").evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { deleteButtonSeen: string[] }).deleteButtonSeen = seen;
+      new MutationObserver(() => {
+        const button = document.querySelector("#detail .detail-actions .btn-danger") as HTMLButtonElement | null;
+        if (button) seen.push(`${button.textContent}|${button.disabled ? "disabled" : "enabled"}`);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    const accepted = answerNextQuestion(true);
+    await deleteButton().click();
+    await accepted;
+    await waitFor("the search to leave the page's list", async () => (await app().locator(".history-item").count()) === countBefore - 1, 60_000);
+    expect(await listed(doomed.search.searchId)).toBe(false);
+    expect(bindingOf(environment, doomed.search.searchId), "the search's run binding").toBeUndefined();
+    const activity = (await environment.node.graphql(`query($id: String!) { applicationAgentActivity(applicationId: $id) { runId } }`, { id: environment.applicationId })).data.applicationAgentActivity as Json[];
+    expect(activity.map((row) => row.runId), "Agent activity").not.toContain(doomedRun);
+    const seen = (await app().locator("body").evaluate(() => (window as unknown as { deleteButtonSeen: string[] }).deleteButtonSeen)) as string[];
+    console.log("UI-80-01 delete button states:", JSON.stringify([...new Set(seen)]));
+    expect(seen).toContain("Deleting…|disabled");
+    // The first search in the list is shown and selected in place of the deleted one.
+    const first = ((await environment.query("listSearches")) as Json[])[0];
+    await waitFor("the next search's detail", async () => (await text(app().locator("#detail .detail-title"))) === first.target);
+    expect(await app().locator(".history-item").first().getAttribute("class")).toContain("selected");
+    expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
+    await shot("UI-80-01-02-after-delete.png");
+
+    // A running search: the question says it is stopped first; the delete ends it and the late reply changes nothing.
+    const held = gate();
+    environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
+    await startFromPage("ui delete while running");
+    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
+    const running = (await searchOf("ui delete while running"))!;
+    await runIdOf(running.search.searchId);
+    await waitFor("its detail", async () => (await text(app().locator("#detail .detail-title"))) === "ui delete while running");
+    await shot("UI-80-01-03-running.png");
+    const question = answerNextQuestion(true);
+    await deleteButton().click();
+    expect(await question).toBe("Delete the search for ui delete while running? The search is stopped first. Its leads, drafts and the agent's run are deleted. This can't be undone.");
+    await waitFor("the running search to be gone", async () => !(await listed(running.search.searchId)), 60_000);
+    held.release();
+    await sleep(2_000);
+    expect(await listed(running.search.searchId), "not back after the model's late reply").toBe(false);
+    expect(bindingOf(environment, running.search.searchId)).toBeUndefined();
+    expect(await text(app().locator("#detail .detail-title"))).not.toBe("ui delete while running");
+    expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
+    await shot("UI-80-01-04-running-deleted.png");
+  }, 600_000);
+
+  it("UI-80-02: a working search's run opens from Agent activity, live and read-only; its end shows without reopening and after a reload; the Runs list dot follows; Agent activity loses it when the search is deleted", async () => {
+    await ensureEntered();
+    await environment.node.graphql(`mutation { updateServerSetting(key: "AUTOBYTEUS_SHOW_APPLICATION_RUNS", value: "true") }`);
+    const held = gate();
+    environment.model.setScript(playSteps([
+      () => callTool("submit_profile", PROFILE),
+      heldBy(held, callTool("search_tavily", { query: "posts about scheduling", scope: "posts" })),
+      () => callTool("submit_leads", { leads: [], queriesRun: ["posts about scheduling"] }),
+      () => callTool("submit_drafts", { drafts: [] }),
+      () => closing,
+    ]));
+    await startFromPage("ui run view");
+    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
+    const { search } = (await searchOf("ui run view"))!;
+    const runId = await runIdOf(search.searchId);
+
+    // The entered application's controls open Agent activity, where the search's run is working.
+    const openActivity = async (): Promise<Json> => {
+      await page.locator('[data-testid^="application-controls-menu-button-"]:visible').first().click();
+      await page.locator('[data-testid="application-controls-activity"]:visible').first().click();
+      await page.waitForSelector(testId("application-activity-panel"), { timeout: 30_000 });
+      return page.locator(`${testId("application-agent-run")}[data-run-id="${runId}"]`);
+    };
+    const row = await openActivity();
+    await row.waitFor({ timeout: 30_000 });
+    expect(await row.getAttribute("data-status")).toBe("WORKING");
+    await shot("UI-80-02-01-activity-working.png");
+
+    // The run view: the run's real, live status; the notice in place of the message box (read-only).
+    await row.click();
+    // An agent run opens in the chat view by its run ID (the product's one run route).
+    try {
+      await page.waitForURL((url: URL) => url.pathname === "/chat" && url.searchParams.get("id") === runId, { timeout: 60_000 });
+    } catch (error) {
+      console.log("UI-80-02 the row opened:", page.url());
+      await shot("UI-80-02-row-opened-elsewhere.png");
+      throw error;
+    }
+    const surface = page.locator(testId("agent-workspace-surface"));
+    await surface.waitFor({ timeout: 60_000 });
+    const statusText = async (): Promise<string> => (await surface.locator('[title^="Agent Status:"]').first().getAttribute("title")) as string;
+    await waitFor("the run view to show the run working", async () => /Agent Status: (Running|Processing)/i.test(await statusText()) || null, 60_000);
+    const workingStatus = await statusText();
+    await page.locator(testId("application-owned-run-notice")).waitFor({ timeout: 30_000 });
+    expect(await surface.locator("textarea").count(), "no message box on an application's run").toBe(0);
+    expect(await surface.locator('[data-test="workspace-header-new-run"]').count(), 'no "+" (new run) on an application\'s run').toBe(0);
+    // The Runs list loads after the run view; wait for the run's row and its Stop.
+    const stopButton = page.locator(`[data-test="terminate-agent-run"][data-run-id="${runId}"]`);
+    await waitFor("Stop on the run's row while it works", async () => (await stopButton.count()) === 1 || null, 30_000);
+    const runsRow = page.locator(`[data-test="workspace-agent-run-row"][data-run-id="${runId}"]`);
+    const dotClass = async (): Promise<string> => ((await runsRow.locator("span[aria-hidden], svg").first().getAttribute("class")) as string) ?? "";
+    const listedInRuns = await runsRow.count();
+    const workingDot = listedInRuns ? await dotClass() : "(row not shown)";
+    await shot("UI-80-02-02-run-view-working.png");
+
+    // The model goes on: the run view follows without reopening, and ends idle.
+    held.release();
+    await waitForEnded("ui run view", "done", 1);
+    await waitFor("the run view to show the run ended", async () => !/Agent Status: (Running|Processing|Initializing)/i.test(await statusText()) || null, 60_000);
+    const endedStatus = await statusText();
+    const endedDot = listedInRuns ? await dotClass() : "(row not shown)";
+    await shot("UI-80-02-03-run-view-ended.png");
+    // A reload shows the real status, not "running".
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await surface.waitFor({ timeout: 60_000 });
+    await waitFor("the reloaded run view's status", async () => (await surface.locator('[title^="Agent Status:"]').count()) > 0 || null, 60_000);
+    const reloadedStatus = await statusText();
+    await page.locator(testId("application-owned-run-notice")).waitFor({ timeout: 30_000 });
+    await shot("UI-80-02-04-run-view-reloaded.png");
+    // Its settings open read-only (a user's ended run of their own opens as "stopped", editable).
+    await surface.locator('[data-test="workspace-header-edit-config"]').first().click();
+    const settings = page.locator('[data-test="existing-run-settings"]');
+    await settings.waitFor({ timeout: 60_000 });
+    const settingsState = await settings.getAttribute("data-state");
+    await shot("UI-80-02-04b-run-settings-read-only.png");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator(testId("application-owned-run-notice")).waitFor({ timeout: 60_000 });
+    console.log("UI-80-02 statuses:", JSON.stringify({ workingStatus, endedStatus, reloadedStatus, listedInRuns, workingDot, endedDot, settingsState }));
+    expect(settingsState, "the run's settings are read-only").toBe("read-only");
+    expect(endedStatus).not.toMatch(/Running|Processing|Initializing/i);
+    expect(reloadedStatus).not.toMatch(/Running|Processing|Initializing/i);
+    expect(listedInRuns, "the run in the Runs list with the setting on").toBeGreaterThan(0);
+    expect(workingDot).toContain("animate-pulse");
+    expect(endedDot).not.toContain("animate-pulse");
+
+    // Back to the application from the notice; Agent activity open while the search is deleted re-reads without reopening.
+    await page.locator(testId("application-owned-run-open-app")).click();
+    await app().locator("#target").waitFor({ timeout: 120_000 });
+    const rowAgain = await openActivity();
+    await rowAgain.waitFor({ timeout: 30_000 });
+    // The request the application's page sends for its Delete button (the panel covers the page while it is open).
+    await environment.command("deleteSearch", { searchId: search.searchId });
+    await rowAgain.waitFor({ state: "detached", timeout: 30_000 });
+    await shot("UI-80-02-05-activity-after-delete.png");
+    // The panel's close button (the first button in its header).
+    await page.locator(testId("application-activity-panel")).locator("h2 + button").click();
+    await page.locator(testId("application-activity-panel")).waitFor({ state: "detached", timeout: 10_000 });
+  }, 600_000);
 
   it("API-36: nothing the browser saw or stored holds the key, and the page's browser errors are none", async () => {
     await sleep(500);
