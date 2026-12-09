@@ -342,8 +342,9 @@ describe.runIf(e2eEnabled)("Deleting a search on a real AutoByteus node (autobyt
       for (const folder of folders) if (fs.existsSync(folder)) fs.chmodSync(folder, 0o755);
     }
     console.log("API-80-06 refusal", JSON.stringify({ status: refusal.status, body: refusal.body }));
+    // The refusal is the node's own: it names the run it could not remove (not just any error).
     expect(refusal.status).toBeGreaterThanOrEqual(400);
-    expect(JSON.stringify(refusal.body).length).toBeGreaterThan(20);
+    expect(String(refusal.body?.detail ?? ""), "the refusal names the held run").toContain(held.runId);
     // The search stays as it was, with all its rows.
     expect(((await environment.query("listSearches")) as Json[]).map((search) => search.searchId)).toContain(searchId);
     expect(appRowCounts(searchId, held.leadIds)).toEqual(countsBefore);
