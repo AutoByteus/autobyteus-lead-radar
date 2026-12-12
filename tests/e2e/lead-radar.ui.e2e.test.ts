@@ -15,6 +15,7 @@
  *   UI-80-02 a search's run in Studio's run view: live, read-only, its end without reopening and after a reload, the Runs
  *            list dot; Agent activity re-reads when the search is deleted (autobyteus-80 AC-007, AC-009, DS-006)
  *   UI-789-01 the sentence search, post ages and the chat panel: reply, new leads and notes, Show, re-rank, rewrite, Stop, reload (autobyteus-789)
+ *   UI-789-02 a failed chat turn ends before the browser gets the accepted send response (DR-003, AC-005/014)
  *   API-36 what the browser saw never holds the key (AC-003)
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
@@ -24,10 +25,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "./support/corpus.js";
 import {
-  PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, searchThenChat, sleep, startEnvironment, waitFor, waitWorkEnded,
+  PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, conversationOf, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, searchThenChat, sleep, startEnvironment, waitFor, waitWorkEnded,
   type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
@@ -124,6 +125,21 @@ const answerNextQuestion = (accept: boolean): Promise<string> =>
       resolve(message);
     });
   });
+// A previous search can have the same title and selected position. Its "Stopped" history button is not Stop.
+const stopSearchButton = (): Json => app().locator("#detail .progress-head").getByRole("button", { name: "Stop", exact: true });
+const waitForRunningDetail = async (request: string): Promise<Json> => {
+  const { search, index } = await waitFor(`"${request}" running in search history`, async () => {
+    const found = await searchOf(request);
+    return found?.search.status === "running" ? found : null;
+  });
+  await app().locator("#detail .detail-request", { hasText: request }).waitFor({ timeout: 60_000 });
+  await stopSearchButton().waitFor({ timeout: 60_000 });
+  expect(await text(app().locator("#detail .detail-request"))).toBe(`You asked: “${request}”`);
+  expect(await text(app().locator("#detail .detail-title"))).toBe("Cal.com");
+  expect(await app().locator(".history-item").nth(index).getAttribute("class")).toContain("selected");
+  console.log("Running detail:", request, search.searchId, search.status);
+  return search;
+};
 const deleteButton = (): Json => app().locator("#detail .detail-actions .btn-danger");
 const finishingScript = () => playSteps([
   () => callTool("submit_profile", PROFILE),
@@ -280,7 +296,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // Progress: the running state and the stage are visible until the search is done (AC-009).
     await app().locator(".progress-head").waitFor({ timeout: 60_000 });
     expect(await text(app().locator(".stepper .step.active"))).toContain("Reading the product");
-    expect(await app().getByRole("button", { name: "Stop" }).isVisible()).toBe(true);
+    expect(await stopSearchButton().isVisible()).toBe(true);
     await shot("API-34-02-running-reading.png");
     pageGate.release();
     await app().locator(".stepper .step.active", { hasText: "Finding posts" }).waitFor({ timeout: 60_000 });
@@ -379,8 +395,8 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     environment.tavily.setBehavior(answerFromCorpus);
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
     await startFromPage("stop this one");
-    await app().locator(".progress-head").getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    await app().locator(".progress-head").getByRole("button", { name: "Stop" }).click();
+    await stopSearchButton().waitFor({ timeout: 60_000 });
+    await stopSearchButton().click();
     await app().locator('#detail [data-testid="status-stopped"]').waitFor({ timeout: 60_000 });
     expect(await text(app().locator(".nothing-found"))).toContain("Stopped before any leads were found. Ask the agent in the chat to go on.");
     expect(await app().locator(".alert").filter({ hasText: "The search was stopped" }).count(), "no alert for a stop").toBe(0);
@@ -448,6 +464,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await waitForEnded("ui delete this one", "done", 1);
     const doomed = (await searchOf("ui delete this one"))!;
     const doomedRun = await runIdOf(doomed.search.searchId);
+    await app().locator("#detail .detail-request", { hasText: "ui delete this one" }).waitFor({ timeout: 60_000 });
     const countBefore = await app().locator(".history-item").count();
     await app().locator(".history-item").nth(doomed.index).click();
     await waitFor("its detail", async () => (await app().locator(".history-item").nth(doomed.index).getAttribute("class"))?.includes("selected") && (await text(app().locator("#detail .detail-title"))) === "Cal.com");
@@ -486,6 +503,8 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // The first search in the list is shown and selected in place of the deleted one.
     const first = ((await environment.query("listSearches")) as Json[])[0];
     await waitFor("the next search's detail", async () => (await text(app().locator("#detail .detail-title"))) === (first.productName ?? first.request));
+    await app().locator("#detail .detail-request", { hasText: "ui delete keep this one" }).waitFor({ timeout: 60_000 });
+    expect(first.request).toBe("ui delete keep this one");
     expect(await app().locator(".history-item").first().getAttribute("class")).toContain("selected");
     expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
     await shot("UI-80-01-02-after-delete.png");
@@ -493,20 +512,20 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // A running search: the question says it is stopped first; the delete ends it and the late reply changes nothing.
     const held = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
+    onTestFinished(() => held.release());
     await startFromPage("ui delete while running");
-    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    const running = await waitFor("the running search in the list", () => searchOf("ui delete while running"));
-    await runIdOf(running.search.searchId);
-    await waitFor("its detail", async () => (await app().locator(".history-item").nth(running.index).getAttribute("class"))?.includes("selected") && (await text(app().locator("#detail .detail-title"))) === "Cal.com");
+    const running = await waitForRunningDetail("ui delete while running");
+    await runIdOf(running.searchId);
     await shot("UI-80-01-03-running.png");
     const question = answerNextQuestion(true);
     await deleteButton().click();
     expect(await question).toBe("Delete the search for Cal.com? The search is stopped first. Its leads, drafts and the agent's run are deleted. This can't be undone.");
-    await waitFor("the running search to be gone", async () => !(await listed(running.search.searchId)), 60_000);
+    await waitFor("the running search to be gone", async () => !(await listed(running.searchId)), 60_000);
     held.release();
     await sleep(2_000);
-    expect(await listed(running.search.searchId), "not back after the model's late reply").toBe(false);
-    expect(bindingOf(environment, running.search.searchId)).toBeUndefined();
+    expect(await listed(running.searchId), "not back after the model's late reply").toBe(false);
+    expect(bindingOf(environment, running.searchId)).toBeUndefined();
+    expect(await listed(first.searchId), "the previous Cal.com search was not deleted").toBe(true);
     expect(await app().locator(".history-item").count(), "the running search left the list").toBe(countBefore - 1);
     expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
     await shot("UI-80-01-04-running-deleted.png");
@@ -523,9 +542,9 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
       () => callTool("submit_drafts", { drafts: [] }),
       () => closing,
     ]));
+    onTestFinished(() => held.release());
     await startFromPage("ui run view");
-    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    const { search } = await waitFor("the search in the list", () => searchOf("ui run view"));
+    const search = await waitForRunningDetail("ui run view");
     const runId = await runIdOf(search.searchId);
 
     // The entered application's controls open Agent activity, where the search's run is working.
@@ -797,6 +816,54 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await shot("UI-789-01-08-after-reload.png");
     await app().locator('[data-testid="agent-chat-close"]').click();
   }, 900_000);
+
+  it("UI-789-02: a failed turn already ended when Send returns shows its error and clears Working without a reload", async () => {
+    await ensureEntered();
+    const request = "a search whose reply ends before Send returns";
+    environment.model.setScript(finishingScript());
+    await startFromPage(request);
+    await waitForEnded(request, "done", 1);
+    const { search } = (await searchOf(request))!;
+    await waitWorkEnded(environment, search.searchId);
+    await app().locator("#detail .detail-request", { hasText: request }).waitFor();
+    const log = app().locator('[data-testid="agent-chat-log"]');
+    if (!(await log.isVisible())) await app().locator('[data-testid="agent-chat-launcher"]').click();
+    await log.locator(".abc-user .abc-bubble", { hasText: request }).waitFor();
+    const errors = log.locator('[data-testid="agent-chat-error"]');
+    expect(await errors.count()).toBe(0);
+
+    // Keep the actual 200 reply in transit until this fast turn is in history and the binding has ended.
+    // The panel has no live connection yet. It must still recover the result, without sending again.
+    environment.model.setScript(() => ({ kind: "error", status: 400 }));
+    const message = "Fail before live attach";
+    const release = gate();
+    let status = 0;
+    await page.route("**/backend/commands/sendChatMessage", async (route: Json) => {
+      const response = await route.fetch();
+      status = response.status();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    try {
+      await app().locator('[data-testid="agent-chat-input"]').fill(message);
+      await app().locator('[data-testid="agent-chat-send"][aria-label="Send"]').click();
+      await waitFor("the command to return to the network gate", () => status || null);
+      expect(status).toBe(200);
+      await waitWorkEnded(environment, search.searchId);
+      const history = await conversationOf(environment, search.searchId);
+      expect(history).toMatchObject({ ended: true, working: false });
+      expect(history.entries.slice(-2)).toMatchObject([{ kind: "USER_MESSAGE", text: message }, { kind: "TURN_FAILURE" }]);
+      console.log("UI-789-02 before releasing Send: HTTP 200, ended, not working, user message and failure stored");
+    } finally {
+      release.release();
+    }
+
+    await errors.waitFor({ state: "visible", timeout: 60_000 });
+    await app().locator('[data-testid="agent-chat-working"]').waitFor({ state: "hidden", timeout: 60_000 });
+    expect(await errors.count()).toBe(1);
+    expect(await log.locator(".abc-user .abc-bubble", { hasText: message }).count()).toBe(1);
+    await app().locator('[data-testid="agent-chat-close"]').click();
+  }, 300_000);
 
   it("API-36: nothing the browser saw or stored holds the key, and the page's browser errors are none", async () => {
     await sleep(500);
