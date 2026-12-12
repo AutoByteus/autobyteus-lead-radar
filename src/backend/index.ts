@@ -1,6 +1,8 @@
 import { defineApplication } from "@autobyteus/application-backend-sdk";
+import { rankLeads } from "./agent-tools/rank-leads.js";
 import { readWebPage } from "./agent-tools/read-web-page.js";
 import { reportSearchFailure } from "./agent-tools/report-search-failure.js";
+import { rewriteDrafts } from "./agent-tools/rewrite-drafts.js";
 import { searchTavily } from "./agent-tools/search-tavily.js";
 import { submitCompanies } from "./agent-tools/submit-companies.js";
 import { submitDrafts } from "./agent-tools/submit-drafts.js";
@@ -9,6 +11,7 @@ import { submitProfile } from "./agent-tools/submit-profile.js";
 import type { DraftDecision } from "./domain/lead-radar-model.js";
 import { onRunEnded } from "./event-handlers/on-run-ended.js";
 import { createDraftDecisionService } from "./services/draft-decision-service.js";
+import { createSearchChatService } from "./services/search-chat-service.js";
 import { createSearchDeletionService } from "./services/search-deletion-service.js";
 import { createSearchLaunchService } from "./services/search-launch-service.js";
 import { createSearchLifecycleService } from "./services/search-lifecycle-service.js";
@@ -28,7 +31,11 @@ export default defineApplication({
   },
   commands: {
     startSearch: (input, context) =>
-      createSearchLaunchService(context).start((input as { target: string }).target),
+      createSearchLaunchService(context).start((input as { request: string }).request),
+    sendChatMessage: (input, context) => {
+      const { searchId, text } = input as { searchId: string; text: string };
+      return createSearchChatService(context).send(searchId, text);
+    },
     stopSearch: (input, context) =>
       createSearchLifecycleService(context).stop((input as { searchId: string }).searchId),
     deleteSearch: async (input, context) => {
@@ -49,6 +56,8 @@ export default defineApplication({
     submit_leads: submitLeads,
     submit_companies: submitCompanies,
     submit_drafts: submitDrafts,
+    rank_leads: rankLeads,
+    rewrite_drafts: rewriteDrafts,
     report_search_failure: reportSearchFailure,
   },
   eventHandlers: {

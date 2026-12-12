@@ -37,12 +37,12 @@ export const settings: SearchSettings = {
 /** Writes a running search row the way `startSearch` does, with the given settings. */
 export const insertRunningSearch = (
   context: Pick<LeadRadarContext, "storage">,
-  input: { searchId: string; target?: string; createdAt?: string; settings?: Partial<SearchSettings>; targetDomain?: string | null },
+  input: { searchId: string; request?: string; createdAt?: string; settings?: Partial<SearchSettings>; targetDomain?: string | null },
 ): void => {
   withAppDatabase(context.storage.appDatabasePath, (db) =>
     createSearchRepository(db).insertRunning({
       searchId: input.searchId,
-      target: input.target ?? "cal.com",
+      request: input.request ?? "cal.com",
       targetDomain: input.targetDomain === undefined ? "cal.com" : input.targetDomain,
       createdAt: input.createdAt ?? "2026-11-30T10:00:00.000Z",
       settings: { ...settings, ...input.settings },

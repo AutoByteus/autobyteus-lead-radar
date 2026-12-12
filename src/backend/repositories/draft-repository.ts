@@ -52,6 +52,16 @@ export const createDraftRepository = (db: DatabaseSync) => ({
     return row?.search_id ?? null;
   },
 
+  /**
+   * The agent rewrote a draft at the user's request (DEC-007): its text is replaced, the user's edit dropped and the
+   * draft waits for a decision again.
+   */
+  rewrite(draftId: string, text: string): void {
+    db.prepare(
+      `UPDATE drafts SET text = ?, edited_text = NULL, decision = 'pending', decided_at = NULL WHERE draft_id = ?`,
+    ).run(text, draftId);
+  },
+
   saveEditedText(draftId: string, text: string): void {
     db.prepare(`UPDATE drafts SET edited_text = ? WHERE draft_id = ?`).run(text, draftId);
   },

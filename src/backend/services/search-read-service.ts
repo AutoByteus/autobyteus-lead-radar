@@ -27,7 +27,9 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
     );
   },
 
-  getSearch(searchId: string): SearchDetail {
+  /** The search with its results in the agent's order, whether chat work is open, and its conversation's binding. */
+  async getSearch(searchId: string): Promise<SearchDetail> {
+    const binding = await context.agentExecution.findByLaunchRequestId(searchId);
     return withAppDatabase(context.storage.appDatabasePath, (db) => {
       const search = createSearchRepository(db).getById(searchId);
       if (!search) throw new Error("This search does not exist.");
@@ -56,7 +58,7 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
         .map(({ searchId: _searchId, position: _position, ...company }) => company);
       return {
         searchId: search.searchId,
-        target: search.target,
+        request: search.request,
         status: search.status,
         stage: stageOf(search),
         createdAt: search.createdAt,
@@ -68,6 +70,8 @@ export const createSearchReadService = (context: LeadRadarContext) => ({
         queriesRun: search.queriesRun,
         leads,
         companies,
+        working: search.chatWorkSince !== null,
+        conversation: binding ? { bindingId: binding.bindingId } : null,
       };
     });
   },

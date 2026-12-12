@@ -25,7 +25,7 @@ describe("Deleting a search (autobyteus-80 UC-001)", () => {
 
   /** A finished search with everything a search stores: profile, leads, a draft, a company and Tavily rows. */
   const doneSearch = async (searchId: string) => {
-    insertRunningSearch(fake.context, { searchId, target: `${searchId}.com`, createdAt: "2026-12-09T09:00:00.000Z" });
+    insertRunningSearch(fake.context, { searchId, request: `${searchId}.com`, createdAt: "2026-12-09T09:00:00.000Z" });
     const bindingId = fake.addBinding(searchId).bindingId;
     const results = createSearchResultService(fake.context);
     await results.submitProfile(bindingId, profile);
@@ -50,7 +50,7 @@ describe("Deleting a search (autobyteus-80 UC-001)", () => {
   it("AC-001: deletes a done search's run, then every row it stored, and tells the page", async () => {
     const bindingId = await doneSearch("s1");
     await doneSearch("s2");
-    expect(createSearchReadService(fake.context).getSearch("s1").status).toBe("done");
+    expect((await createSearchReadService(fake.context).getSearch("s1")).status).toBe("done");
     const before = counts();
     expect(Object.values(before).every((count) => count >= 2)).toBe(true);
     fake.calls.notifications.length = 0;
@@ -76,13 +76,13 @@ describe("Deleting a search (autobyteus-80 UC-001)", () => {
     expect(fake.calls.unsubscribe).toEqual([binding.bindingId]);
     expect(listed()).toEqual([]);
     fake.calls.notifications.length = 0;
-    await createSearchLifecycleService(fake.context).onRunEnded({ ...binding, status: "TERMINATED" }, "terminated");
+    await createSearchLifecycleService(fake.context).onRunEnded({ ...binding, status: "TERMINATED" }, { family: "terminated", reason: "user_stopped" });
     expect(listed()).toEqual([]);
     expect(fake.calls.notifications).toEqual([]);
   });
 
   it("AC-003: deletes a search whose launch failed (no run) without asking AutoByteus", async () => {
-    insertRunningSearch(fake.context, { searchId: "no-run", target: "cal.com", createdAt: "2026-12-09T09:00:00.000Z" });
+    insertRunningSearch(fake.context, { searchId: "no-run", request: "cal.com", createdAt: "2026-12-09T09:00:00.000Z" });
     await createSearchLifecycleService(fake.context).failLaunch("no-run", "No runtime");
 
     await createSearchDeletionService(fake.context).delete("no-run");

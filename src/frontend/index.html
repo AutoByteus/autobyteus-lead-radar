@@ -22,10 +22,13 @@
       <main class="page">
         <section class="hero">
           <h1>Find people who need your product.</h1>
-          <p class="subline">Enter a company website or a product name. The agent reads it, searches the public web, scores the posts it finds and drafts replies. You decide what, if anything, to send.</p>
+          <p class="subline">Write your website or product, and anything the agent should pay attention to. It searches the public web, ranks the posts it finds and drafts replies. You decide what, if anything, to send.</p>
           <form id="search-form" class="search" autocomplete="off">
-            <label for="target" class="sr-only">Company website or product name</label>
-            <input id="target" name="target" type="text" maxlength="300" placeholder="cal.com, or a product name" spellcheck="false" />
+            <label for="request" class="sr-only">Your website or product, and what to look for</label>
+            <div class="search-box">
+              <textarea id="request" name="request" rows="1" placeholder="cal.com, or what you sell and to whom" spellcheck="true"></textarea>
+              <span id="request-count" class="search-count" aria-live="polite" hidden></span>
+            </div>
             <button id="start-button" class="btn btn-primary btn-lg" type="submit">Find leads</button>
           </form>
           <p id="form-error" class="form-error" role="alert" hidden></p>

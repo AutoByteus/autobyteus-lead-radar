@@ -8,6 +8,7 @@ import {
   type TavilyExtractOutcome,
   type TavilySearchOutcome,
   type TavilySearchRequest,
+  toPublishedDate,
 } from "../src/backend/services/tavily-client.js";
 import { createTavilySearchService } from "../src/backend/services/tavily-search-service.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
@@ -15,8 +16,13 @@ import { insertRunningSearch } from "./support/sample-results.js";
 
 const KEY = "tvly-synthetic-key-000";
 const results = [
-  { url: "https://www.reddit.com/r/a/comments/1/x/", title: "Tools for time zones", content: "we keep double-booking calls" },
-  { url: "https://news.ycombinator.com/item?id=2", title: "Ask HN", content: "how do you schedule across zones" },
+  { url: "https://www.reddit.com/r/a/comments/1/x/", title: "Tools for time zones", content: "we keep double-booking calls", publishedDate: "2026-11-02" },
+  { url: "https://news.ycombinator.com/item?id=2", title: "Ask HN", content: "how do you schedule across zones", publishedDate: null },
+];
+/** What Tavily answers for `results`: its own field names. */
+const tavilyResults = [
+  { url: results[0]!.url, title: results[0]!.title, content: results[0]!.content, published_date: "2026-11-02T08:30:00Z" },
+  { url: results[1]!.url, title: results[1]!.title, content: results[1]!.content },
 ];
 
 describe("Tavily client (the I/O boundary)", () => {
@@ -26,7 +32,7 @@ describe("Tavily client (the I/O boundary)", () => {
   const bodyOf = (fetchFn: ReturnType<typeof vi.fn>) => JSON.parse((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
 
   it("sends the request's parameters and the key as a bearer token, and returns the answer", async () => {
-    const fetchFn = vi.fn(answer(200, { results }));
+    const fetchFn = vi.fn(answer(200, { results: tavilyResults }));
     const outcome = await clientWith(fetchFn).search(request);
     expect(outcome).toEqual({ kind: "answered", results });
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
@@ -36,6 +42,7 @@ describe("Tavily client (the I/O boundary)", () => {
       query: "q",
       search_depth: "advanced",
       max_results: 8,
+      include_published_date: true,
       include_domains: ["reddit.com", "x.com"],
       time_range: "year",
     });
@@ -45,14 +52,24 @@ describe("Tavily client (the I/O boundary)", () => {
     const fetchFn = vi.fn(answer(200, { results: [] }));
     const outcome = await clientWith(fetchFn).search({ apiKey: KEY, query: "q", searchDepth: "basic", maxResults: 8, topic: "news" });
     expect(outcome).toEqual({ kind: "answered", results: [] });
-    expect(bodyOf(fetchFn)).toEqual({ query: "q", search_depth: "basic", max_results: 8, topic: "news" });
+    expect(bodyOf(fetchFn)).toEqual({ query: "q", search_depth: "basic", max_results: 8, include_published_date: true, topic: "news" });
   });
 
-  it("keeps only what the agent may see: url, title and content", async () => {
+  it("keeps only what the agent may see: url, title, content and the source's date", async () => {
     const outcome = await clientWith(
       answer(200, { results: [{ url: "https://a.test/1", title: "T", content: "C", raw_content: "RAW", score: 0.9 }, { title: "no url" }] }),
     ).search(request);
-    expect(outcome).toEqual({ kind: "answered", results: [{ url: "https://a.test/1", title: "T", content: "C" }] });
+    expect(outcome).toEqual({ kind: "answered", results: [{ url: "https://a.test/1", title: "T", content: "C", publishedDate: null }] });
+  });
+
+  it("gives the source's date as YYYY-MM-DD, or null when there is none or it is not a date (REQ-003)", () => {
+    expect(toPublishedDate("2026-11-02")).toBe("2026-11-02");
+    expect(toPublishedDate("2026-11-02T23:59:00+02:00")).toBe("2026-11-02");
+    expect(toPublishedDate("Mon, 02 Nov 2026 08:30:00 GMT")).toBe("2026-11-02");
+    expect(toPublishedDate("")).toBeNull();
+    expect(toPublishedDate("yesterday")).toBeNull();
+    expect(toPublishedDate(null)).toBeNull();
+    expect(toPublishedDate(20261102)).toBeNull();
   });
 
   it("extracts one page at basic depth and returns its raw content", async () => {
@@ -182,12 +199,24 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
       await tool().search(bindingId, { query: "q", scope: "web" });
       expect(searched.map(withoutKey)).toEqual([{ query: "q", searchDepth: "basic", maxResults: 8 }]);
     });
+
+    it("timeRange narrows posts and news; site and web ignore it (UC-003)", async () => {
+      await tool().search(bindingId, { query: "p", scope: "posts", timeRange: "month" });
+      await tool().search(bindingId, { query: "n", scope: "news", timeRange: "week" });
+      await tool().search(bindingId, { query: "w", scope: "web", timeRange: "day" });
+      expect(searched.map(withoutKey)).toEqual([
+        { query: "p", searchDepth: "advanced", maxResults: 8, includeDomains: ["reddit.com", "x.com", "twitter.com"], timeRange: "month" },
+        { query: "p", searchDepth: "advanced", maxResults: 4, includeDomains: ["linkedin.com"], timeRange: "month" },
+        { query: "n", searchDepth: "basic", maxResults: 8, topic: "news", timeRange: "week" },
+        { query: "w", searchDepth: "basic", maxResults: 8 },
+      ]);
+    });
   });
 
   describe("recording", () => {
     it("records one query with the results of both posts requests, discussion group first, and returns them in that order", async () => {
-      const discussion = { url: "https://www.reddit.com/r/a/1", title: "D", content: "discussion" };
-      const article = { url: "https://www.linkedin.com/pulse/x", title: "A", content: "article" };
+      const discussion = { url: "https://www.reddit.com/r/a/1", title: "D", content: "discussion", publishedDate: "2026-10-01" };
+      const article = { url: "https://www.linkedin.com/pulse/x", title: "A", content: "article", publishedDate: null };
       reply = (request) => ({ kind: "answered", results: [request.maxResults === 8 ? discussion : article] });
       const outcome = await tool().search(bindingId, { query: "q", scope: "posts" });
       expect(outcome).toEqual({ accepted: true, text: JSON.stringify([discussion, article]) });
@@ -216,7 +245,7 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
   });
 
   describe("a posts call whose two requests end differently (AR-014)", () => {
-    const discussion = { url: "https://www.reddit.com/r/a/1", title: "D", content: "discussion" };
+    const discussion = { url: "https://www.reddit.com/r/a/1", title: "D", content: "discussion", publishedDate: null };
     const byGroup = (discussionOutcome: TavilySearchOutcome, articleOutcome: TavilySearchOutcome) => {
       reply = (request) => (request.maxResults === 8 ? discussionOutcome : articleOutcome);
     };
@@ -262,9 +291,9 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
   });
 
   describe("refusals write nothing", () => {
-    it("refuses when the search is no longer running, and does not call Tavily", async () => {
+    it("refuses when the work on the search has stopped, and does not call Tavily", async () => {
       await createSearchLifecycleService(fake.context).reportAgentFailure(searchId, "x");
-      const notRunning = { accepted: false, text: "This search is no longer running." };
+      const notRunning = { accepted: false, text: "The work on this search has stopped." };
       expect(await tool().search(bindingId, { query: "q", scope: "posts" })).toEqual(notRunning);
       expect(await tool().readWebPage(bindingId, { url: "https://cal.com" })).toEqual(notRunning);
       expect(searched).toEqual([]);
@@ -334,11 +363,11 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
       });
     });
 
-    it("notifies the page once, and a second call finds the search no longer running", async () => {
+    it("notifies the page once, and a second call finds the work stopped", async () => {
       reply = () => ({ kind: "key_refused" });
       await tool().search(bindingId, { query: "q", scope: "web" });
       expect(fake.calls.notifications).toHaveLength(1);
-      expect(await tool().search(bindingId, { query: "q", scope: "web" })).toEqual({ accepted: false, text: "This search is no longer running." });
+      expect(await tool().search(bindingId, { query: "q", scope: "web" })).toEqual({ accepted: false, text: "The work on this search has stopped." });
     });
 
     it("no message offers a way around Tavily", async () => {
@@ -404,7 +433,7 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
       },
     };
     const outcome = await createTavilySearchService(fake.context, slow).search(bindingId, { query: "q", scope: "web" });
-    expect(outcome).toEqual({ accepted: false, text: "This search is no longer running." });
+    expect(outcome).toEqual({ accepted: false, text: "The work on this search has stopped." });
     expect(queryRows()).toEqual([]);
     expect(resultRows()).toEqual([]);
   });
@@ -417,7 +446,8 @@ describe("search_tavily and read_web_page (TavilySearchService)", () => {
     await createTavilySearchService(fake.context, failing).search(binding.bindingId, { query: "q", scope: "web" });
     expect(fake.query<{ failure_kind: string }>("SELECT failure_kind FROM searches WHERE search_id = ?", startedId)[0]!.failure_kind).toBe("tavily_failed");
     await fake.observers.get(binding.bindingId)!.onEvent({ event: { type: "TURN_COMPLETED" } } as never);
-    expect(fake.calls.terminate).toContain(binding.bindingId);
+    expect(fake.calls.shutDownIfIdle).toContain(binding.bindingId);
+    expect(fake.bindings.get(binding.bindingId)!.status).toBe("TERMINATED");
     await unwatchSearchRun(startedId);
   });
 });

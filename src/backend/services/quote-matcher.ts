@@ -46,12 +46,15 @@ export const normalizeUrl = (url: string): string => {
 const BARE_DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:[/?#]\S*)?$/i;
 
 /**
- * Whether what the user typed counts as a website: it has an `http(s)://` scheme, or it is a bare `name.tld` with
- * no spaces (`cal.com`, `cal.com/pricing`). Anything with a space is a product name.
+ * The first web address in the user's sentence (autobyteus-789, REQ-001): a word with an `http(s)://` scheme, or a bare
+ * `name.tld` (`cal.com`, `cal.com/pricing`), with the punctuation around it dropped; null when it names none.
  */
-export const isUrlTarget = (target: string): boolean => {
-  const text = target.trim();
-  return /^https?:\/\/\S+$/i.test(text) || BARE_DOMAIN.test(text);
+export const websiteIn = (sentence: string): string | null => {
+  for (const word of sentence.split(/\s+/)) {
+    const candidate = word.replace(/^[("'“‘<[]+/, "").replace(/[)"'”’>\].,;:!?]+$/, "");
+    if (/^https?:\/\/\S+$/i.test(candidate) || BARE_DOMAIN.test(candidate)) return candidate;
+  }
+  return null;
 };
 
 /** The domain of a URL or a bare `name.tld`, lower-case and without `www.`; null when there is none. */

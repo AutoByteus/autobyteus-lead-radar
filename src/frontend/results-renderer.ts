@@ -2,6 +2,7 @@
 import type { SearchDetail } from "./view-model.js";
 import type { Actions, DetailUi } from "./view-model.js";
 import { h, safeUrl } from "./dom.js";
+import { postAge } from "./post-age.js";
 
 type Lead = SearchDetail["leads"][number];
 
@@ -40,13 +41,26 @@ const KIND_LABELS: Record<Lead["kind"], string> = {
   competitor: "Competitor",
 };
 
-const leadCard = (lead: Lead): HTMLElement => {
+const CLOCK_ICON =
+  '<svg viewBox="0 0 20 20" width="14" height="14" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm.75-12.25a.75.75 0 0 0-1.5 0V10c0 .2.08.39.22.53l2.5 2.5a.75.75 0 1 0 1.06-1.06l-2.28-2.28V5.75Z" clip-rule="evenodd"/></svg>';
+
+/** The post's age, or "Date unknown": a frequent, normal state (many sources give no date). */
+const leadDate = (lead: Lead, now: number): HTMLElement => {
+  const age = postAge(lead.postedAt, now);
+  if (!age) return h("span", { class: "lead-date lead-date-unknown", "data-testid": "lead-date" }, "Date unknown");
+  const element = h("span", { class: `lead-date${age.old ? " lead-date-old" : ""}`, title: `Posted ${age.exact}`, "data-testid": "lead-date" }, age.text);
+  element.insertAdjacentHTML("afterbegin", CLOCK_ICON);
+  return element;
+};
+
+const leadCard = (lead: Lead, now: number): HTMLElement => {
   const tone = lead.score >= 8 ? "high" : lead.score >= 5 ? "mid" : "low";
   const label = QUOTE_LABELS[lead.quoteCheck];
   return h(
     "article",
-    { class: "lead" },
-    h("div", {}, h("span", { class: `score score-${tone}`, title: "Fit score, 0 to 10" }, lead.score)),
+    { class: "lead", "data-lead-id": lead.leadId },
+    // The fit score keeps its circle; a small caption says what the number is (DC-L04).
+    h("div", { class: "score-col" }, h("span", { class: `score score-${tone}`, title: "Fit score, 0 to 10" }, lead.score), h("span", { class: "score-caption" }, "fit")),
     h(
       "div",
       {},
@@ -56,7 +70,7 @@ const leadCard = (lead: Lead): HTMLElement => {
         h("span", { class: "pill pill-platform" }, lead.platform),
         h("span", { class: "pill pill-muted lead-kind", "data-kind": lead.kind }, KIND_LABELS[lead.kind]),
         lead.author && h("span", { class: "muted" }, lead.author),
-        lead.postedAt && h("span", { class: "muted" }, lead.postedAt),
+        leadDate(lead, now),
       ),
       h("a", { class: "lead-title", href: safeUrl(lead.url), target: "_blank", rel: "noopener noreferrer" }, lead.title),
       h("p", { class: "lead-reason" }, lead.reason),
@@ -66,23 +80,30 @@ const leadCard = (lead: Lead): HTMLElement => {
   );
 };
 
-/** With no leads, the user sees which searches were run, and can run the target again (REQ-012). */
+/** With no leads, the user sees which searches were run, and can run the request again (REQ-012). */
 const nothingFound = (search: SearchDetail, actions: Actions): HTMLElement =>
   h(
     "div",
     { class: "nothing-found" },
-    h("p", { class: "empty" }, "No matching public posts found"),
+    h(
+      "p",
+      { class: "empty" },
+      search.failureKind === "stopped" ? "Stopped before any leads were found. Ask the agent in the chat to go on." : "No matching public posts found",
+    ),
     search.queriesRun && search.queriesRun.length > 0 &&
       h("div", {}, h("h3", {}, "Queries tried"), h("ul", { class: "queries" }, search.queriesRun.map((query) => h("li", {}, query)))),
-    h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.runAgain(search.target) }, "Run again"),
+    h("button", { type: "button", class: "btn btn-secondary", onclick: () => actions.runAgain(search.request) }, "Run again"),
   );
 
-export const leadsCard = (search: SearchDetail, actions: Actions): HTMLElement =>
+/** The list is the agent's order (DEC-003); another order is asked for in the chat. */
+export const leadsCard = (search: SearchDetail, now: number, actions: Actions): HTMLElement =>
   h(
     "section",
-    { class: "card" },
-    h("div", { class: "section-head" }, h("h2", {}, "Leads"), h("span", { class: "muted" }, `${search.leads.length} found, best first`)),
-    search.leads.length === 0 ? nothingFound(search, actions) : h("div", { class: "lead-list" }, search.leads.map(leadCard)),
+    { class: "card", id: "leads-card" },
+    h("div", { class: "section-head" }, h("h2", {}, "Leads"), h("span", { class: "muted" }, `${search.leads.length} found · in the agent's order`)),
+    search.leads.length === 0
+      ? nothingFound(search, actions)
+      : h("div", { class: "lead-list" }, search.leads.map((lead) => leadCard(lead, now))),
   );
 
 const SIGNAL_LABELS: Record<SearchDetail["companies"][number]["signal"], string> = {
@@ -139,7 +160,7 @@ const draftCard = (lead: Lead & { draft: NonNullable<Lead["draft"]> }, ui: Detai
     );
   return h(
     "article",
-    { class: `draft ${draft.decision}` },
+    { class: `draft ${draft.decision}`, "data-draft-id": draft.draftId },
     h("div", { class: "draft-context" }, `Reply to: ${lead.title} (${lead.platform})`),
     editing
       ? h("textarea", { "aria-label": "Edit the draft", oninput: (event) => actions.editTextChanged((event.target as HTMLTextAreaElement).value) }, ui.editText)
@@ -175,7 +196,7 @@ export const draftsCard = (search: SearchDetail, ui: DetailUi, actions: Actions)
   const approved = withDrafts.filter((lead) => lead.draft.decision === "approved").length;
   return h(
     "section",
-    { class: "card" },
+    { class: "card", id: "drafts-card" },
     h(
       "div",
       { class: "section-head" },

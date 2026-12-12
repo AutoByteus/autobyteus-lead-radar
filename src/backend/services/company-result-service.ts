@@ -11,7 +11,7 @@ import { createCompanyRepository } from "../repositories/company-repository.js";
 import { createSearchRepository } from "../repositories/search-repository.js";
 import { createTavilyQueryRepository } from "../repositories/tavily-query-repository.js";
 import { isOnDomain, normalizeUrl } from "./quote-matcher.js";
-import { accept, loadSearch, NOT_RUNNING, refuse, searchIdOfCaller, type ToolOutcome } from "./tool-call.js";
+import { accept, canWork, loadSearch, refuse, searchIdOfCaller, WORK_STOPPED, type ToolOutcome } from "./tool-call.js";
 
 /**
  * The `submit_companies` rule. Companies are optional: the search completes without them. Every source link must be
@@ -24,7 +24,7 @@ export const createCompanyResultService = (context: LeadRadarContext) => ({
     const outcome = withAppDatabase(context.storage.appDatabasePath, (db) =>
       withTransaction(db, () => {
         const search = loadSearch(createSearchRepository(db), searchId);
-        if (search.status !== "running") return refuse(NOT_RUNNING);
+        if (!canWork(search)) return refuse(WORK_STOPPED);
         if (search.profile === null) return refuse("Submit the profile first.");
         if (input.companies.length > MAX_COMPANIES_PER_SEARCH) {
           return refuse(`At most ${MAX_COMPANIES_PER_SEARCH} companies; you sent ${input.companies.length}.`);

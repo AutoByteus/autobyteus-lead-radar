@@ -46,9 +46,14 @@ a:hover { text-decoration: underline; }
 .hero { padding: 36px 0 18px; text-align: center; }
 .hero h1 { font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; margin: 0 auto 10px; max-width: 700px; }
 .subline { font-size: 16px; color: var(--muted); max-width: 660px; margin: 0 auto 22px; }
-.search { display: flex; gap: 10px; max-width: 720px; margin: 0 auto; }
-.search input { flex: 1; min-width: 0; height: 52px; padding: 0 18px; font: 16px var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); }
-.search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(79, 70, 229, .15); }
+/* The search box (DC-L01): one box for a free sentence. It starts as tall as a one-line field (52 px) and grows to four lines. */
+.search { display: flex; align-items: flex-start; gap: 10px; max-width: 720px; margin: 0 auto; }
+.search-box { position: relative; flex: 1; min-width: 0; }
+.search textarea { display: block; width: 100%; min-height: 52px; max-height: 122px; padding: 13px 18px; font: 16px/24px var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); resize: none; overflow-y: auto; text-align: left; }
+.search textarea::placeholder { color: #94a3b8; }
+.search textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgba(79, 70, 229, .15); }
+.search-count { position: absolute; right: 12px; bottom: -20px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.search-count.over { color: var(--danger); font-weight: 600; }
 .form-error { max-width: 720px; margin: 12px auto 0; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--danger-soft); color: #7f1d1d; text-align: left; }
 
 .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 8px; }
@@ -102,6 +107,31 @@ h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacin
 
 .lead-list, .draft-list { display: flex; flex-direction: column; gap: 12px; }
 .lead { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 14px; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+/* The fit score's circle with its caption (DC-L04); the post's age (DC-L03). */
+.score-col { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.score-caption { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.lead-date { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; font-weight: 500; color: #475569; white-space: nowrap; }
+.lead-date svg { color: #94a3b8; }
+.lead-date-old { color: #b45309; }
+.lead-date-old svg { color: #d97706; }
+.lead-date-unknown { color: #94a3b8; font-weight: 400; }
+/* A chat note's Show (DC-L07): the target scrolls clear of the top bar and is highlighted briefly. */
+.flash { animation: flash 1.6s ease; }
+.lead, .draft, .card { scroll-margin-top: 72px; }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 4px rgba(79, 70, 229, .25); } 100% { box-shadow: none; } }
+.detail-request { margin: 2px 0 4px; font-size: 14px; color: #334155; overflow-wrap: anywhere; }
+
+/* The framework's chat panel takes Lead Radar's look (DC-L08). Docked below the top bar on a wide page, with the page
+   re-centred beside it; the page keeps room at the bottom for the chat button. */
+:root {
+  --agent-chat-accent: var(--accent); --agent-chat-accent-hover: var(--accent-hover); --agent-chat-accent-soft: var(--accent-soft);
+  --agent-chat-surface: var(--surface); --agent-chat-subtle: #f8fafc; --agent-chat-border: var(--border);
+  --agent-chat-text: var(--text); --agent-chat-muted: var(--muted); --agent-chat-danger: var(--danger); --agent-chat-danger-soft: var(--danger-soft);
+  --agent-chat-radius: var(--radius); --agent-chat-top: 55px;
+}
+.page { padding-bottom: 96px; }
+.page.abc-room { padding-right: 24px; margin-right: var(--agent-chat-width, 400px); margin-left: max(0px, calc((100vw - var(--agent-chat-width, 400px) - 1120px) / 2)); }
+@media (max-width: 899px) { .page.abc-room { margin: 0 auto; } }
 .score { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 18px; }
 .score-high { background: var(--success-soft); color: #166534; box-shadow: inset 0 0 0 2px #86efac; }
 .score-mid { background: var(--warning-soft); color: #92400e; box-shadow: inset 0 0 0 2px #fcd34d; }
@@ -145,9 +175,11 @@ blockquote { margin: 0 0 6px; padding: 2px 0 2px 12px; border-left: 3px solid #c
 @media (max-width: 560px) {
   .hero h1 { font-size: 26px; }
   .topbar .pill { white-space: normal; line-height: 1.4; }
-  .search { flex-direction: column; }
-  .search input { flex: none; } /* in a column, `flex: 1` would shrink the input's height (API-41) */
+  .search { flex-direction: column; align-items: stretch; }
+  .search-box { flex: none; } /* in a column, `flex: 1` would shrink the box's height (API-41) */
   .card { padding: 16px; }
   .lead { grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .lead-date { margin-left: 0; }
+  .lead, .draft, .card { scroll-margin-top: 116px; } /* the top bar is taller here (its note wraps) */
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

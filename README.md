@@ -1,17 +1,19 @@
 # Lead Radar
 
-Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace) application. You give it a company website or a product name. An agent reads the product, searches the public web through [Tavily](https://tavily.com) for people who ask for help with, discuss or complain about the problem it solves, scores each post as a sales lead, names companies that show a buying signal, and drafts replies for you to approve. **Lead Radar needs a Tavily API key** (a free one is enough to start).
+Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace) application. You write your website or product, and anything the agent should pay attention to. An agent reads the product, searches the public web through [Tavily](https://tavily.com) for people who ask for help with, discuss or complain about the problem it solves, scores each post as a sales lead, names companies that show a buying signal, and drafts replies for you to approve. **Lead Radar needs a Tavily API key** (a free one is enough to start).
 
 **Nothing is ever posted or sent.** Lead Radar only writes drafts. You approve, edit, reject and copy them, and you decide what to do with them.
 
 ## What you get from one search
 
 - **A product profile:** what it does, the problems it solves, the ideal customer and how people describe the pain.
-- **Leads:** public posts from the last year, best first. Each has the site, the author and date when known, a link to the post, what kind of post it is (asking, complaining, discussing, an article or a competitor), a short quote, a fit score from 0 to 10 and a one-line reason.
+- **Leads:** public posts from the last year, in the agent's order (newer and better fit first). Each has the site, the author, how long ago it was posted when the source gives a date ("Date unknown" otherwise), a link to the post, what kind of post it is (asking, complaining, discussing, an article or a competitor), a short quote, a fit score from 0 to 10 and a one-line reason.
 - **Target companies** (up to 5): companies that would use the product and show a buying signal (hiring, adopting a tool, struggling with the problem, funding), each with a source link.
 - **Reply drafts** for the best leads (score 5 or more, up to 5). Each draft ends with an honest disclosure line, for example `disclosure: I'm Ryan and I work on Cal.com`.
 
 Searches and their results are kept on your machine, listed in the app, and open again after AutoByteus restarts.
+
+**Chat with the agent** about a search: ask for more leads, another order, other drafts or why a lead is ranked where it is. The results update as it works.
 
 ## Install
 
@@ -55,12 +57,18 @@ You can change the settings later in the app's Configure panel. A search keeps t
 
 ## Use
 
-1. Type a company website or a product name and choose **Find leads**.
-2. Watch the stage (reading the product, finding posts, writing drafts). A search takes about 3 to 5 minutes, and you can leave the page open or come back later. **Stop** ends it.
+1. Write your website or product name, and anything the agent should pay attention to (for example `cal.com, focus on small agencies`), up to 1,000 characters. **Enter** or **Find leads** starts; **Shift+Enter** adds a line.
+2. Watch the stage (reading the product, finding posts, writing drafts). A search takes about 3 to 5 minutes, and you can leave the page open or come back later. **Stop** ends it and keeps what was found.
 3. Read the leads. Open the source link of any post before you use it.
 4. For each draft: **Approve**, **Reject**, **Edit** or **Copy**. The decision is saved.
 
 If nothing is found, the page lists the queries the agent tried and offers **Run again**.
+
+### The chat
+
+**Chat with the agent** opens the chat of the search you are looking at (one chat per search). Its first message is your sentence. Ask it to find more leads (for example "Find 5 more from the last month"), to order the leads another way, to rewrite drafts or to explain a lead. While it works, the search reads **Working** and the chat shows each step; new leads are added after the others, and a note in the chat with **Show** takes you to what changed. A rewritten draft waits for your decision again. The round button stops the agent; what it found so far is kept. To search for another product, use the search box: the chat stays with its search.
+
+The chat also works for searches made by Lead Radar 1.1.0. Each message uses your runtime and model, like a search.
 
 **Delete** removes a search you no longer want, in any state, after you confirm: its leads, drafts and companies, and the
 agent's run in AutoByteus (a running search is stopped first). It cannot be undone. If AutoByteus cannot delete the run

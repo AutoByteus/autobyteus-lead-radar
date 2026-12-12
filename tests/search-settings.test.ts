@@ -110,10 +110,10 @@ describe("Settings: what a new search uses", () => {
       fake.behavior.requireRunnableError = null;
     });
 
-    it("checks the target before the settings and the settings before the slot", async () => {
+    it("checks the request before the settings and the settings before the slot", async () => {
       fake.behavior.snapshot = snapshot({ platforms: [] });
       fake.behavior.requireRunnableError = new Error("Choose a runtime.");
-      await expect(createSearchLaunchService(fake.context).start("")).rejects.toThrow(/Type a website or product name/);
+      await expect(createSearchLaunchService(fake.context).start("")).rejects.toThrow("Write a website, a product name or a sentence about it.");
       await expect(createSearchLaunchService(fake.context).start("cal.com")).rejects.toThrow(/Choose at least one site/);
       fake.behavior.snapshot = DEFAULT_SNAPSHOT;
       await expect(createSearchLaunchService(fake.context).start("cal.com")).rejects.toThrow("Choose a runtime.");
@@ -131,7 +131,7 @@ describe("Settings: what a new search uses", () => {
         max_leads: 10,
         target_domain: "cal.com",
       });
-      expect(createSearchReadService(fake.context).getSearch(searchId).settings).toEqual({
+      expect((await createSearchReadService(fake.context).getSearch(searchId)).settings).toEqual({
         draftTone: "short",
         disclosureName: "Ryan",
         platforms: ["reddit", "x"],
@@ -152,18 +152,19 @@ describe("Settings: what a new search uses", () => {
     });
   });
 
-  describe("the target domain (AR-013 c)", () => {
-    const domainOfStart = async (target: string) => row(await start(target)).target_domain;
+  describe("the target domain (AR-013 c): from a website in the user's sentence", () => {
+    const domainOfStart = async (request: string) => row(await start(request)).target_domain;
 
-    it("is the domain of a target with a scheme, or of a bare name.tld with no spaces, without www.", async () => {
+    it("is the domain of a web address or a bare name.tld in the sentence, without www.", async () => {
       expect(await domainOfStart("https://www.Cal.com/pricing")).toBe("cal.com");
       expect(await domainOfStart("http://app.cal.com")).toBe("app.cal.com");
       expect(await domainOfStart("cal.com")).toBe("cal.com");
       expect(await domainOfStart("www.cal.com/pricing")).toBe("cal.com");
+      expect(await domainOfStart("Cal.com scheduling")).toBe("cal.com");
+      expect(await domainOfStart("We make tallyhook.example: invoice reminders. Focus on agencies.")).toBe("tallyhook.example");
     });
 
-    it("is null for a product name, which has a space or no top-level domain", async () => {
-      expect(await domainOfStart("Cal.com scheduling")).toBeNull();
+    it("is null for a sentence without a website (the agent's profile gives it later)", async () => {
       expect(await domainOfStart("Calendly")).toBeNull();
       expect(await domainOfStart("my product. it is good")).toBeNull();
     });
@@ -171,14 +172,14 @@ describe("Settings: what a new search uses", () => {
 
   describe("the launch message", () => {
     const base = {
-      target: "cal.com",
+      request: "cal.com",
       settings: { draftTone: "short" as const, disclosureName: "Ryan", platforms: ["reddit" as const, "hackernews" as const, "quora" as const, "x" as const], maxLeads: 10 },
     };
 
     it("tells the agent the sites, the limit, the tone, the disclosure name and that only Lead Radar's tools reach the web", () => {
       expect(buildLaunchMessage(base)).toBe(
         [
-          "Find leads for this target: cal.com",
+          "The user's request: cal.com",
           "Settings for this search:",
           "- Sites to search: reddit.com, news.ycombinator.com, quora.com, x.com, twitter.com",
           "- Maximum leads: 10",
@@ -198,7 +199,7 @@ describe("Settings: what a new search uses", () => {
       fake.behavior.snapshot = snapshot({ disclosureName: "Ryan", maxLeads: 7 });
       await start("Cal.com scheduling");
       const text = fake.calls.startAgent[0]!.text!;
-      expect(text).toContain("Find leads for this target: Cal.com scheduling");
+      expect(text).toContain("The user's request: Cal.com scheduling\nSettings for this search:");
       expect(text).toContain("- Maximum leads: 7");
       expect(text).toContain("naming yourself as Ryan");
       expect(text).toContain("only Lead Radar's tools read_web_page and search_tavily");

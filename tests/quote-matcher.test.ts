@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domainOf, isOnDomain, isUrlTarget, namesProduct, normalizeText, normalizeUrl, quoteFound } from "../src/backend/services/quote-matcher.js";
+import { domainOf, isOnDomain, namesProduct, normalizeText, normalizeUrl, quoteFound, websiteIn } from "../src/backend/services/quote-matcher.js";
 
 describe("quote matcher (the hack-day rule)", () => {
   const content = "We keep double-booking calls because nobody knows whose 9am it is. Anyone have a tool? **Help**";
@@ -43,22 +43,28 @@ describe("quote matcher (the hack-day rule)", () => {
   });
 });
 
-describe("the target's website (AR-013)", () => {
-  it("takes a scheme or a bare name.tld as a website, and anything with a space as a product name", () => {
-    expect(isUrlTarget("https://cal.com")).toBe(true);
-    expect(isUrlTarget("http://www.cal.com/pricing")).toBe(true);
-    expect(isUrlTarget("cal.com")).toBe(true);
-    expect(isUrlTarget("  cal.com/pricing?x=1 ")).toBe(true);
-    expect(isUrlTarget("Cal.com scheduling")).toBe(false);
-    expect(isUrlTarget("Cal")).toBe(false);
-    expect(isUrlTarget("Linear app")).toBe(false);
-    expect(isUrlTarget("")).toBe(false);
+describe("the product's website in the user's sentence (AR-013, REQ-001)", () => {
+  it("finds a web address or a bare name.tld in the sentence, without the punctuation around it", () => {
+    expect(websiteIn("https://cal.com")).toBe("https://cal.com");
+    expect(websiteIn("http://www.cal.com/pricing")).toBe("http://www.cal.com/pricing");
+    expect(websiteIn("cal.com")).toBe("cal.com");
+    expect(websiteIn("  cal.com/pricing?x=1 ")).toBe("cal.com/pricing?x=1");
+    expect(websiteIn("cal.com, focus on small agencies")).toBe("cal.com");
+    expect(websiteIn("We sell scheduling (see cal.com).")).toBe("cal.com");
+    expect(websiteIn("“tallyhook.example” for freelancers")).toBe("tallyhook.example");
+  });
+
+  it("finds none in a product name or a sentence without an address", () => {
+    expect(websiteIn("Cal")).toBeNull();
+    expect(websiteIn("Linear app")).toBeNull();
+    expect(websiteIn("An invoice reminder tool for freelancers. Focus on agencies.")).toBeNull();
+    expect(websiteIn("")).toBeNull();
   });
 
   it("reads Node.js as a website (a bare name.tld): a known edge of the rule", () => {
-    expect(isUrlTarget("Node.js")).toBe(true);
+    expect(websiteIn("Node.js")).toBe("Node.js");
     expect(domainOf("Node.js")).toBe("node.js");
-    expect(isUrlTarget("nodejs.org")).toBe(true);
+    expect(websiteIn("nodejs.org")).toBe("nodejs.org");
   });
 
   it("gives the domain without www, lower-case, for a URL or a bare domain", () => {

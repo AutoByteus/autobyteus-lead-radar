@@ -6,7 +6,7 @@ import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-co
 import { insertRunningSearch, lead, leadList, profile, queries, recordLeadPosts, recordResults } from "./support/sample-results.js";
 import type { SearchSettings } from "../src/backend/domain/lead-radar-model.js";
 
-const NOT_RUNNING = { accepted: false, text: "This search is no longer running." };
+const WORK_STOPPED = { accepted: false, text: "The work on this search has stopped." };
 
 describe("Result rules that depend on the search's settings and its Tavily record", () => {
   let fake: FakeAppContext;
@@ -65,7 +65,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       expect(await tools.submitLeads(bindingId, { leads: [], queriesRun: queries })).toEqual(refusal);
       posts([]);
       expect((await tools.submitLeads(bindingId, { leads: [], queriesRun: queries })).accepted).toBe(true);
-      expect(createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ queriesRun: queries, leads: [], stage: "writing_drafts" });
+      expect(await createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ queriesRun: queries, leads: [], stage: "writing_drafts" });
     });
 
     it("lets the done search show nothing found, with the queries, and complete with no drafts", async () => {
@@ -74,7 +74,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       posts([]);
       await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       expect((await tools.submitDrafts(bindingId, { drafts: [] })).accepted).toBe(true);
-      expect(createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ status: "done", queriesRun: queries, leads: [] });
+      expect(await createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ status: "done", queriesRun: queries, leads: [] });
     });
   });
 
@@ -136,7 +136,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       recordLeadPosts(fake.context, searchId, leadList([9, 8]));
       await tools.submitLeads(bindingId, { leads: [lead(1, 9, { kind: "complaining" }), lead(2, 8, { kind: "article" })], queriesRun: queries });
       expect(leadRows().map((row) => row.kind)).toEqual(["complaining", "article"]);
-      expect(createSearchReadService(fake.context).getSearch(searchId).leads.map((row) => row.kind)).toEqual(["complaining", "article"]);
+      expect((await createSearchReadService(fake.context).getSearch(searchId)).leads.map((row) => row.kind)).toEqual(["complaining", "article"]);
     });
   });
 
@@ -171,7 +171,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       expect(domain()).toBe("cal.com");
       await tools.submitProfile(bindingId, { ...profile, website: "https://other.example" });
       expect(domain()).toBe("cal.com");
-      expect(createSearchReadService(fake.context).getSearch(searchId).profile).toMatchObject({ website: "https://other.example" });
+      expect((await createSearchReadService(fake.context).getSearch(searchId)).profile).toMatchObject({ website: "https://other.example" });
     });
   });
 
@@ -258,11 +258,19 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       begin();
       await tools.submitProfile(bindingId, profile);
       const url = "https://www.reddit.com/r/a/comments/1/found/";
-      posts([{ url, content: "We keep double-booking calls. Nobody knows whose 9am it is." }]);
-      await tools.submitLeads(bindingId, { leads: [lead(1, 9, { url, quote: "we keep double-booking calls … nobody knows whose 9am it is" })], queriesRun: queries });
-      expect(leadRows()[0]!.quote_check).toBe("verified");
-      await tools.submitLeads(bindingId, { leads: [lead(1, 9, { url, quote: "they are always scheduling wrong" })], queriesRun: queries });
-      expect(leadRows()[0]!.quote_check).toBe("unverified");
+      const other = "https://www.reddit.com/r/a/comments/2/other/";
+      posts([
+        { url, content: "We keep double-booking calls. Nobody knows whose 9am it is." },
+        { url: other, content: "We keep double-booking calls. Nobody knows whose 9am it is." },
+      ]);
+      await tools.submitLeads(bindingId, {
+        leads: [
+          lead(1, 9, { url, quote: "we keep double-booking calls … nobody knows whose 9am it is" }),
+          lead(2, 9, { url: other, quote: "they are always scheduling wrong" }),
+        ],
+        queriesRun: queries,
+      });
+      expect(leadRows().map((row) => row.quote_check)).toEqual(["verified", "unverified"]);
     });
 
     it("shows the stored check in the search detail", async () => {
@@ -270,7 +278,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       await tools.submitProfile(bindingId, profile);
       recordLeadPosts(fake.context, searchId, leadList([9]));
       await tools.submitLeads(bindingId, { leads: leadList([9]), queriesRun: queries });
-      expect(createSearchReadService(fake.context).getSearch(searchId).leads[0]).toMatchObject({ quoteCheck: "verified" });
+      expect((await createSearchReadService(fake.context).getSearch(searchId)).leads[0]).toMatchObject({ quoteCheck: "verified" });
     });
   });
 
@@ -320,11 +328,11 @@ describe("Result rules that depend on the search's settings and its Tavily recor
     const rows = () => fake.query<{ name: string; source_url: string; position: number; signal: string }>("SELECT name, source_url, position, signal FROM companies ORDER BY position");
     const recordNews = (n: number) => recordResults(fake.context, searchId, "news", [{ url: `https://news.example/${n}`, content: `Company ${n} is hiring` }]);
 
-    it("refuses before the profile and when the search is not running", async () => {
+    it("refuses before the profile and when the work on the search has stopped", async () => {
       begin();
       expect(await companies.submitCompanies(bindingId, { companies: [company(1)] })).toEqual({ accepted: false, text: "Submit the profile first." });
       await tools.reportFailure(bindingId, { message: "x" });
-      expect(await companies.submitCompanies(bindingId, { companies: [company(1)] })).toEqual(NOT_RUNNING);
+      expect(await companies.submitCompanies(bindingId, { companies: [company(1)] })).toEqual(WORK_STOPPED);
     });
 
     it("accepts up to 5 and refuses 6 with nothing written", async () => {
@@ -349,7 +357,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       await companies.submitCompanies(bindingId, { companies: [company(1, undefined, "adopting"), company(2, "https://web.example/2", "struggling")] });
       await companies.submitCompanies(bindingId, { companies: [company(3, "https://forum.example/3", "funding")] });
       expect(rows().map((row) => [row.name, row.signal])).toEqual([["Company 3", "funding"]]);
-      expect(createSearchReadService(fake.context).getSearch(searchId).companies).toEqual([
+      expect((await createSearchReadService(fake.context).getSearch(searchId)).companies).toEqual([
         expect.objectContaining({ name: "Company 3", signal: "funding", website: "https://company3.example", sourceUrl: "https://forum.example/3" }),
       ]);
     });
@@ -384,7 +392,7 @@ describe("Result rules that depend on the search's settings and its Tavily recor
       await tools.submitLeads(bindingId, { leads: leadList([9]), queriesRun: queries });
       expect((await companies.submitCompanies(bindingId, { companies: [company(1)] })).accepted).toBe(false);
       expect((await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "disclosure: I work on Cal.com" }] })).accepted).toBe(true);
-      expect(createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ status: "done", companies: [] });
+      expect(await createSearchReadService(fake.context).getSearch(searchId)).toMatchObject({ status: "done", companies: [] });
     });
   });
 });

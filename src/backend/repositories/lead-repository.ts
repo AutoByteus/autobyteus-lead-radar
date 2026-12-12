@@ -37,17 +37,19 @@ const mapRow = (row: LeadDbRow): LeadRow => ({
 });
 
 export const createLeadRepository = (db: DatabaseSync) => ({
-  /** Replaces the whole lead list of a search. */
-  replaceForSearch(searchId: string, leads: readonly LeadRow[]): void {
-    db.prepare(`DELETE FROM leads WHERE search_id = ?`).run(searchId);
+  /** Adds leads after the search's last position (the first list starts at 0); `position` is assigned here. */
+  appendForSearch(searchId: string, leads: ReadonlyArray<Omit<LeadRow, "position">>): void {
+    const { next } = db
+      .prepare(`SELECT COALESCE(MAX(position) + 1, 0) AS next FROM leads WHERE search_id = ?`)
+      .get(searchId) as { next: number };
     const insert = db.prepare(
       `INSERT INTO leads (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    for (const lead of leads) {
+    leads.forEach((lead, index) => {
       insert.run(
         lead.leadId,
-        lead.searchId,
-        lead.position,
+        searchId,
+        next + index,
         lead.url,
         lead.platform,
         lead.title,
@@ -59,13 +61,19 @@ export const createLeadRepository = (db: DatabaseSync) => ({
         lead.reason,
         lead.quoteCheck,
       );
-    }
+    });
   },
 
-  /** Ordered by score (best first), then by the order the agent submitted them. */
+  /** The agent's new order: every lead of the search, by ID, gets its index as its position (0..n-1). */
+  setOrder(searchId: string, leadIds: readonly string[]): void {
+    const update = db.prepare(`UPDATE leads SET position = ? WHERE lead_id = ? AND search_id = ?`);
+    leadIds.forEach((leadId, position) => update.run(position, leadId, searchId));
+  },
+
+  /** In the agent's order. */
   listBySearch(searchId: string): LeadRow[] {
     const rows = db
-      .prepare(`SELECT ${COLUMNS} FROM leads WHERE search_id = ? ORDER BY score DESC, position`)
+      .prepare(`SELECT ${COLUMNS} FROM leads WHERE search_id = ? ORDER BY position`)
       .all(searchId) as LeadDbRow[];
     return rows.map(mapRow);
   },

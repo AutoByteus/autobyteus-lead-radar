@@ -6,20 +6,22 @@ import {
   TAVILY_KEY_FIELD,
   type SearchRow,
   type TavilyScope,
+  type TavilyTimeRange,
 } from "../domain/lead-radar-model.js";
 import type { LeadRadarContext } from "../domain/lead-radar-context.js";
 import { domainsOf, type PlatformGroup } from "../domain/platforms.js";
 import { withAppDatabase, withTransaction } from "../repositories/app-database.js";
 import { createSearchRepository } from "../repositories/search-repository.js";
-import { createTavilyQueryRepository, type TavilyResultRow } from "../repositories/tavily-query-repository.js";
+import { createTavilyQueryRepository } from "../repositories/tavily-query-repository.js";
 import { createSearchLifecycleService } from "./search-lifecycle-service.js";
 import {
   createTavilyClient,
+  type TavilyAnsweredResult,
   type TavilyClient,
   type TavilyFailure,
   type TavilySearchRequest,
 } from "./tavily-client.js";
-import { accept, loadSearch, NOT_RUNNING, refuse, searchIdOfCaller, type ToolOutcome } from "./tool-call.js";
+import { accept, canWork, loadSearch, refuse, searchIdOfCaller, WORK_STOPPED, type ToolOutcome } from "./tool-call.js";
 
 const MESSAGE_KEY_UNREADABLE =
   "Lead Radar could not read your Tavily key during this search. Check it in Lead Radar's settings.";
@@ -45,23 +47,29 @@ const stopped = (message: string): ToolOutcome => refuse(`The search has stopped
 
 /**
  * The requests of one `search_tavily` call (the hack day's parameters). A `posts` call is the hack day's two grouped
- * requests over the search's own sites, discussion first, so long articles cannot crowd the discussions out.
+ * requests over the search's own sites, discussion first, so long articles cannot crowd the discussions out. `posts`
+ * looks back a year unless the agent narrows it (`timeRange`), which also narrows `news`.
  */
-const requestsFor = (search: SearchRow, scope: TavilyScope, query: string): Array<Omit<TavilySearchRequest, "apiKey">> => {
+const requestsFor = (
+  search: SearchRow,
+  scope: TavilyScope,
+  query: string,
+  timeRange: TavilyTimeRange | undefined,
+): Array<Omit<TavilySearchRequest, "apiKey">> => {
   switch (scope) {
     case "posts": {
       const group = (platformGroup: PlatformGroup, maxResults: number) => {
         const includeDomains = domainsOf(search.settings.platforms, platformGroup);
         return includeDomains.length === 0
           ? []
-          : [{ query, searchDepth: "advanced" as const, maxResults, includeDomains, timeRange: "year" as const }];
+          : [{ query, searchDepth: "advanced" as const, maxResults, includeDomains, timeRange: timeRange ?? "year" }];
       };
       return [...group("discussion", DISCUSSION_RESULTS), ...group("article", ARTICLE_RESULTS)];
     }
     case "site":
       return [{ query, searchDepth: "basic", maxResults: SITE_RESULTS, includeDomains: [search.targetDomain ?? ""] }];
     case "news":
-      return [{ query, searchDepth: "basic", maxResults: OTHER_RESULTS, topic: "news" }];
+      return [{ query, searchDepth: "basic", maxResults: OTHER_RESULTS, topic: "news", ...(timeRange ? { timeRange } : {}) }];
     case "web":
       return [{ query, searchDepth: "basic", maxResults: OTHER_RESULTS }];
   }
@@ -88,7 +96,7 @@ export const createTavilySearchService = (
   ): Promise<{ searchId: string; search: SearchRow; resolveKey: () => Promise<string | ToolOutcome> } | ToolOutcome> => {
     const searchId = await searchIdOfCaller(context, bindingId);
     const search = withAppDatabase(context.storage.appDatabasePath, (db) => loadSearch(createSearchRepository(db), searchId));
-    if (search.status !== "running") return refuse(NOT_RUNNING);
+    if (!canWork(search)) return refuse(WORK_STOPPED);
     return {
       searchId,
       search,
@@ -118,7 +126,8 @@ export const createTavilySearchService = (
   };
 
   return {
-    async search(bindingId: string, input: { query: string; scope: TavilyScope }): Promise<ToolOutcome> {
+    /** The results go to the agent with the date each source reports (`publishedDate`, or null); the date is not recorded. */
+    async search(bindingId: string, input: { query: string; scope: TavilyScope; timeRange?: TavilyTimeRange }): Promise<ToolOutcome> {
       const started = await begin(bindingId);
       if ("accepted" in started) return started;
       const { searchId, search, resolveKey } = started;
@@ -129,22 +138,23 @@ export const createTavilySearchService = (
       if (typeof apiKey !== "string") return apiKey;
 
       const outcomes = await Promise.all(
-        requestsFor(search, input.scope, input.query).map((request) => client.search({ ...request, apiKey })),
+        requestsFor(search, input.scope, input.query, input.timeRange).map((request) => client.search({ ...request, apiKey })),
       );
       const failures = outcomes.filter((outcome): outcome is TavilyFailure => outcome.kind !== "answered");
       const decisive = decisiveFailure(failures);
       if (decisive) return (await stopForFailure(searchId, decisive)) ?? refuse(MESSAGE_UNAVAILABLE);
 
       // Results of the requests in order: for `posts`, the discussion group before the article group.
-      const results: TavilyResultRow[] = outcomes.flatMap((outcome) => (outcome.kind === "answered" ? outcome.results : []));
+      const results: TavilyAnsweredResult[] = outcomes.flatMap((outcome) => (outcome.kind === "answered" ? outcome.results : []));
       if (outcomes.every((outcome) => outcome.kind !== "answered")) {
         return refuse(failures.some((failure) => failure.kind === "bad_query") ? MESSAGE_BAD_QUERY : MESSAGE_UNAVAILABLE);
       }
 
-      // The search may have ended while Tavily answered: write only while it still runs.
+      // The search's work may have ended while Tavily answered: write only while it is still open.
       const recorded = withAppDatabase(context.storage.appDatabasePath, (db) =>
         withTransaction(db, () => {
-          if (createSearchRepository(db).getById(searchId)?.status !== "running") return false;
+          const current = createSearchRepository(db).getById(searchId);
+          if (!current || !canWork(current)) return false;
           createTavilyQueryRepository(db).record({
             tavilyQueryId: randomUUID(),
             searchId,
@@ -156,7 +166,7 @@ export const createTavilySearchService = (
           return true;
         }),
       );
-      if (!recorded) return refuse(NOT_RUNNING);
+      if (!recorded) return refuse(WORK_STOPPED);
       await context.publishNotification(SEARCH_CHANGED_TOPIC, { searchId });
       return accept(JSON.stringify(results));
     },

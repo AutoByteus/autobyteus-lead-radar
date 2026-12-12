@@ -30,7 +30,7 @@ Main flows:
   request ID, and the launch message is built from the row.
 - **Results.** The agent delivers everything through the app tools
   (`submit_profile`, `submit_leads`, `submit_companies`, `submit_drafts`,
-  `report_search_failure`) and the two web tools (`search_tavily`,
+  `rank_leads`, `rewrite_drafts`, `report_search_failure`) and the two web tools (`search_tavily`,
   `read_web_page`). Each tool finds its search from the caller's binding, applies
   the rule, writes and notifies the page.
 - **Tavily only.** The Tavily key is required: a search does not start without
@@ -38,8 +38,22 @@ Main flows:
   what `search_tavily` returned, so every lead's quote and source are checked
   against it. A page read (`read_web_page`) is not recorded: it feeds the profile
   only.
-- **Lifecycle.** Run events, the stream's turn end and the worker start close
-  any search still running, so none stays running forever.
+- **Lifecycle.** A search has work open during its first search (`running`)
+  and while the agent works from a chat message (chat work,
+  `chat_work_since`); the tools work only then. At each turn end Lead Radar
+  asks AutoByteus to shut the run down if it is idle (`shutDownIfIdle`); only
+  when it did does the work end (the first search fails if it is still running;
+  chat work is cleared). Every other run end (a failed or stopped run, a lost
+  stream, a Stop, the worker start) ends the work too, so nothing stays open.
+  The idle shutdown's own end event (`idle_shutdown`) writes nothing. All
+  signals of one search run in its queue (`search-work-queue.ts`).
+- **Chat.** The page shows the framework's chat panel
+  (`@autobyteus/application-frontend-sdk/agent-chat`) for the selected search.
+  A message goes through `sendChatMessage`: chat work opens, an ended run is
+  reopened with its conversation and followed again, then the message is sent.
+  Lead Radar supplies the panel's step words and shows only the user's sentence
+  as the first message. The page notes what the agent changed (new leads, a new
+  order, drafts) from its own redraw; the notes are not stored.
 - **Delete.** The page calls `deleteSearch` after the user confirms. The
   search's run goes first, through AutoByteus (`agentExecution.delete` stops a
   running one and deletes its binding, run, folder and memory), then the watch
@@ -55,16 +69,17 @@ The app's words, used the same in code, tables, tools and UI.
 
 | Word | Meaning |
 | --- | --- |
-| Search | One Lead Radar request for one target. It owns one agent run |
-| Target | What the user typed: a website URL or a product name |
+| Search | One Lead Radar request. It owns one agent run and its conversation |
+| Request | What the user wrote: a website, a product name or a sentence about it (up to 1,000 characters). A 1.1.0 search's target is its request |
+| Chat work | The agent works from a chat message on the search; open from the message until the run is shut down idle or ends |
 | Settings | The user's Lead Radar configuration: tone, disclosure name, platforms, max leads, Tavily key (required) |
 | Platform | A site to search (Reddit, Hacker News…). In this app, never the AutoByteus platform |
 | Platform group | `discussion` (Reddit, Hacker News, Indie Hackers, Stack Overflow, Quora, X) or `article` (LinkedIn, dev.to, Medium). A `posts` search asks each group on its own, so long articles do not crowd the discussions out |
-| Target domain | The website's domain of the search's target (from a URL the user typed, or from the agent's profile while none is known). Posts and company sources on it are refused |
+| Target domain | The product's website domain (from a web address in the request, or from the agent's profile while none is known). Posts and company sources on it are refused |
 | Page read | `read_web_page`: one page's text through Tavily, at most 7,000 characters, not recorded |
-| Profile | The agent's description of the target product |
+| Profile | The agent's description of the product |
 | Stage | Where a running search is: `reading_product`, `finding_posts` or `writing_drafts`. Derived when reading, not stored |
-| Lead | One public post by a person, with source URL, kind, quote, score, reason and quote check |
+| Lead | One public post by a person, with source URL, kind, posted date (as the source gives it, or none), quote, score, reason and quote check. Leads are kept in the agent's order (`position`) |
 | Lead kind | `asking` \| `complaining` \| `discussing` \| `article` \| `competitor`: what the post is |
 | Quote check | `verified` \| `unverified`: whether the quote was found in the title or text Tavily returned for that URL |
 | Company | A target company showing a buying signal (`hiring`, `adopting`, `struggling`, `funding`) |
@@ -93,7 +108,8 @@ The app's words, used the same in code, tables, tools and UI.
   and never return a Tavily error body to the agent: map errors to fixed
   messages. Tests use a synthetic key and assert it appears in no output.
 - **State changes are conditional.** Every write of a search's status is one
-  `UPDATE … WHERE status = 'running'`, so concurrent events cannot overwrite a
+  `UPDATE … WHERE status = 'running'`, and chat work is set and cleared with
+  `WHERE chat_work_since IS [NOT] NULL`, so concurrent events cannot overwrite a
   finished search. Run events arrive at least once.
 - **Tool input limits.** The tool schema can state only types, enums and
   patterns. Lengths and list sizes are refused by the handler, and the tool's

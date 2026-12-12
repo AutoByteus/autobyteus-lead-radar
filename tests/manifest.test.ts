@@ -44,6 +44,20 @@ describe("the manifest agrees with the code", () => {
 
   it("answers the queries and commands the page calls", () => {
     expect(Object.keys(backend.queries ?? {}).sort()).toEqual(["getSearch", "getSettings", "listSearches"]);
-    expect(Object.keys(backend.commands ?? {}).sort()).toEqual(["deleteSearch", "saveDraftEdit", "setDraftDecision", "startSearch", "stopSearch"]);
+    expect(Object.keys(backend.commands ?? {}).sort()).toEqual([
+      "deleteSearch", "saveDraftEdit", "sendChatMessage", "setDraftDecision", "startSearch", "stopSearch",
+    ]);
+  });
+
+  it("declares the chat tools and the frontend contract the chat panel needs (autobyteus-789)", () => {
+    const raw = JSON.parse(readFileSync(join(root, "application.json"), "utf8")) as Record<string, unknown> & {
+      agentTools: Array<{ name: string; inputSchema?: { properties?: Record<string, { enum?: string[]; pattern?: string }> } }>;
+    };
+    expect(JSON.stringify(raw)).toContain('"frontendSdkContractVersion":"7"');
+    const names = raw.agentTools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["rank_leads", "rewrite_drafts"]));
+    const tavily = raw.agentTools.find((tool) => tool.name === "search_tavily")!;
+    expect(JSON.stringify(tavily)).toContain('"timeRange"');
+    expect(JSON.stringify(tavily)).toMatch(/"day","week","month","year"/);
   });
 });

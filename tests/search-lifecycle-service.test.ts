@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
-import { createSearchLifecycleService, INTERRUPTED_MESSAGE } from "../src/backend/services/search-lifecycle-service.js";
+import {
+  createSearchLifecycleService,
+  IDLE_SHUTDOWN_REASON,
+  INTERRUPTED_MESSAGE,
+  type SearchRunEnd,
+} from "../src/backend/services/search-lifecycle-service.js";
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
@@ -14,8 +19,8 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
 
   const state = (searchId: string) =>
     fake.query<SearchState>("SELECT status, failure_kind, failure_message FROM searches WHERE search_id = ?", searchId)[0]!;
-  const startSearch = async (target = "cal.com") => {
-    const { searchId } = await createSearchLaunchService(fake.context).start(target);
+  const startSearch = async (request = "cal.com") => {
+    const { searchId } = await createSearchLaunchService(fake.context).start(request);
     startedSearchIds.push(searchId);
     return searchId;
   };
@@ -37,10 +42,10 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
     it("checks the slot, writes the row, starts the agent with the search ID, then watches the run", async () => {
       const searchId = await startSearch("  cal.com  ");
       expect(state(searchId)).toMatchObject({ status: "running", failure_kind: null });
-      expect(fake.query<{ target: string }>("SELECT target FROM searches")[0]!.target).toBe("cal.com");
+      expect(fake.query<{ request: string }>("SELECT request FROM searches")[0]!.request).toBe("cal.com");
       expect(fake.calls.startAgent).toHaveLength(1);
       expect(fake.calls.startAgent[0]).toMatchObject({ launchRequestId: searchId });
-      expect(fake.calls.startAgent[0]!.text).toMatch(/^Find leads for this target: cal\.com\n/);
+      expect(fake.calls.startAgent[0]!.text).toMatch(/^The user's request: cal\.com\nSettings for this search:\n/);
       expect(fake.calls.subscribe).toEqual([bindingOf(searchId).bindingId]);
       expect(fake.calls.notifications.at(-1)).toEqual({ topic: "search-changed", payload: { searchId } });
     });
@@ -50,10 +55,18 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       expect(fake.calls.startAgent[0]!.text).not.toContain(searchId);
     });
 
-    it("refuses an empty target and a too long one, writing nothing", async () => {
-      await expect(createSearchLaunchService(fake.context).start("   ")).rejects.toThrow(/Type a website or product name/);
-      await expect(createSearchLaunchService(fake.context).start("x".repeat(301))).rejects.toThrow(/up to 300 characters/);
+    it("refuses an empty request and one over 1,000 characters, writing nothing (REQ-001)", async () => {
+      await expect(createSearchLaunchService(fake.context).start("   ")).rejects.toThrow("Write a website, a product name or a sentence about it.");
+      await expect(createSearchLaunchService(fake.context).start("x".repeat(1_001))).rejects.toThrow("That is 1,001 characters. Keep it to 1,000.");
       expect(fake.query("SELECT 1 FROM searches")).toEqual([]);
+    });
+
+    it("keeps a sentence of 1,000 characters, and takes the product's domain from a website in it", async () => {
+      const long = await startSearch(`cal.com, ${"x".repeat(991)}`);
+      expect(fake.query<{ request: string; target_domain: string | null }>("SELECT request, target_domain FROM searches WHERE search_id = ?", long)[0])
+        .toEqual({ request: `cal.com, ${"x".repeat(991)}`, target_domain: "cal.com" });
+      const sentence = await startSearch("An invoice reminder tool for freelancers. Look for agencies.");
+      expect(fake.query<{ target_domain: string | null }>("SELECT target_domain FROM searches WHERE search_id = ?", sentence)[0]!.target_domain).toBeNull();
     });
 
     it("returns the framework's refusal to the form and writes no row when the slot is not runnable", async () => {
@@ -90,31 +103,61 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
     });
   });
 
-  describe("DS-003: one cause, one kind (stream signals)", () => {
+  describe("run-end rules: stream signals (autobyteus-789)", () => {
+    const turnEnd = (searchId: string, event: Record<string, unknown>) => observerOf(searchId).onEvent({ event } as never);
+
     it.each([
-      ["TURN_COMPLETED", { type: "TURN_COMPLETED" }, "incomplete", "The agent finished without delivering results."],
-      ["TURN_INTERRUPTED", { type: "TURN_INTERRUPTED" }, "stopped", "The run was interrupted."],
-      ["ERROR", { type: "ERROR", message: "model refused" }, "run_failed", "model refused"],
-    ] as const)("%s while running fails the search and terminates the run", async (_name, event, kind, message) => {
+      ["TURN_COMPLETED", [{ type: "TURN_COMPLETED" }], "incomplete", "The agent finished without delivering results."],
+      ["TURN_INTERRUPTED", [{ type: "TURN_INTERRUPTED" }], "stopped", "The run was interrupted."],
+      ["ERROR then TURN_COMPLETED", [{ type: "ERROR", message: "model refused" }, { type: "TURN_COMPLETED" }], "run_failed", "model refused"],
+    ] as const)("%s while running: the idle run is shut down, then the search fails", async (_name, events, kind, message) => {
       const searchId = await startSearch();
-      await observerOf(searchId).onEvent({ event } as never);
+      const { bindingId } = bindingOf(searchId);
+      for (const event of events) await turnEnd(searchId, event);
+      expect(fake.calls.shutDownIfIdle).toEqual([bindingId]);
       expect(state(searchId)).toEqual({ status: "failed", failure_kind: kind, failure_message: message });
-      expect(fake.calls.terminate).toEqual([bindingOf(searchId).bindingId]);
-      expect(fake.calls.unsubscribe).toEqual([bindingOf(searchId).bindingId]);
+      expect(fake.calls.terminate).toEqual([]);
+      expect(fake.calls.unsubscribe).toEqual([bindingId]);
     });
 
-    it("ignores TURN_STARTED and TEXT_DELTA", async () => {
+    it("a turn's error is forgotten when the next turn starts", async () => {
+      fake.behavior.idleAtTurnEnd = false;
       const searchId = await startSearch();
-      await observerOf(searchId).onEvent({ event: { type: "TURN_STARTED" } } as never);
-      await observerOf(searchId).onEvent({ event: { type: "TEXT_DELTA", delta: "hi" } } as never);
+      await turnEnd(searchId, { type: "ERROR", message: "old" });
+      await turnEnd(searchId, { type: "TURN_COMPLETED" });
+      fake.behavior.idleAtTurnEnd = true;
+      await turnEnd(searchId, { type: "TURN_STARTED" });
+      await turnEnd(searchId, { type: "TURN_COMPLETED" });
+      expect(state(searchId)).toMatchObject({ failure_kind: "incomplete" });
+    });
+
+    it("writes nothing when the run is not idle at the turn end (input waits, or a background task runs)", async () => {
+      fake.behavior.idleAtTurnEnd = false;
+      const searchId = await startSearch();
+      const before = changes();
+      await turnEnd(searchId, { type: "TURN_COMPLETED" });
+      expect(fake.calls.shutDownIfIdle).toEqual([bindingOf(searchId).bindingId]);
       expect(state(searchId).status).toBe("running");
+      expect(fake.calls.unsubscribe).toEqual([]);
+      expect(changes()).toBe(before);
+    });
+
+    it("ignores TURN_STARTED and TEXT_DELTA, and a stream error alone", async () => {
+      const searchId = await startSearch();
+      await turnEnd(searchId, { type: "TURN_STARTED" });
+      await turnEnd(searchId, { type: "TEXT_DELTA", delta: "hi" });
+      await observerOf(searchId).onError!({ code: "WORKER_TRANSPORT_FAILED", message: "transport down", recoverable: true });
+      expect(state(searchId).status).toBe("running");
+      expect(fake.calls.shutDownIfIdle).toEqual([]);
       expect(fake.calls.terminate).toEqual([]);
     });
 
-    it("fails the search as run_failed when the stream errors or closes", async () => {
+    it("a close for another reason fails the search as run_failed with the turn's error, then terminates the run", async () => {
       const first = await startSearch();
       await observerOf(first).onError!({ code: "WORKER_TRANSPORT_FAILED", message: "transport down", recoverable: true });
+      await observerOf(first).onClosed!({ reason: "STREAM_FAILED" });
       expect(state(first)).toEqual({ status: "failed", failure_kind: "run_failed", failure_message: "transport down" });
+      expect(fake.calls.terminate).toEqual([bindingOf(first).bindingId]);
 
       const second = await startSearch();
       await observerOf(second).onClosed!({ reason: "RUNTIME_UNAVAILABLE" });
@@ -122,7 +165,15 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       expect(state(second).failure_message).toContain("RUNTIME_UNAVAILABLE");
     });
 
-    it("after a search is done, the turn end frees the run and changes nothing else", async () => {
+    it("the close of an ended binding (BINDING_ENDED) only ends the watch: the run's end event decides", async () => {
+      const searchId = await startSearch();
+      await observerOf(searchId).onClosed!({ reason: "BINDING_ENDED" });
+      expect(state(searchId).status).toBe("running");
+      expect(fake.calls.unsubscribe).toEqual([bindingOf(searchId).bindingId]);
+      expect(fake.calls.terminate).toEqual([]);
+    });
+
+    it("after a search is done, the turn end shuts the idle run down and changes nothing else", async () => {
       const searchId = await startSearch();
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
@@ -130,34 +181,34 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       recordPosts(searchId);
       await tools.submitLeads(bindingId, { leads: [lead(1, 9)], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [{ leadUrl: lead(1, 9).url, text: "d (disclosure: I work on Cal.com)" }] });
-      expect(fake.calls.terminate).toEqual([]);
       const before = changes();
 
-      await observerOf(searchId).onEvent({ event: { type: "TURN_COMPLETED" } } as never);
+      await turnEnd(searchId, { type: "TURN_COMPLETED" });
 
       expect(state(searchId)).toEqual({ status: "done", failure_kind: null, failure_message: null });
-      expect(fake.calls.terminate).toEqual([bindingId]);
+      expect(fake.bindings.get(bindingId)!.status).toBe("TERMINATED");
+      expect(fake.calls.terminate).toEqual([]);
       expect(fake.calls.unsubscribe).toEqual([bindingId]);
       expect(changes()).toBe(before);
     });
 
-    it("after the agent reported a failure, the turn end frees the run and keeps the reported kind", async () => {
+    it("after the agent reported a failure, the turn end shuts the run down and keeps the reported kind", async () => {
       const searchId = await startSearch();
       const { bindingId } = bindingOf(searchId);
       await createSearchResultService(fake.context).reportFailure(bindingId, { message: "none" });
-      await observerOf(searchId).onEvent({ event: { type: "TURN_COMPLETED" } } as never);
+      await turnEnd(searchId, { type: "TURN_COMPLETED" });
       expect(state(searchId)).toMatchObject({ status: "failed", failure_kind: "agent_reported" });
-      expect(fake.calls.terminate).toEqual([bindingId]);
+      expect(fake.calls.shutDownIfIdle).toEqual([bindingId]);
     });
 
-    it("ignores the stream's callbacks once the search is unwatched (the close that our own termination causes)", async () => {
+    it("ignores the stream's callbacks once the search is unwatched", async () => {
       const searchId = await startSearch();
       const observer = observerOf(searchId);
       await observer.onEvent({ event: { type: "TURN_COMPLETED" } } as never);
-      const terminateCalls = fake.calls.terminate.length;
-      await observer.onClosed!({ reason: "BINDING_ENDED" });
+      await observer.onClosed!({ reason: "STREAM_FAILED" });
       await observer.onEvent({ event: { type: "TURN_COMPLETED" } } as never);
-      expect(fake.calls.terminate).toHaveLength(terminateCalls);
+      expect(fake.calls.shutDownIfIdle).toHaveLength(1);
+      expect(fake.calls.terminate).toEqual([]);
       expect(state(searchId).failure_kind).toBe("incomplete");
     });
 
@@ -165,52 +216,75 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       const searchId = await startSearch();
       const before = changes();
       const lifecycle = createSearchLifecycleService(fake.context);
-      await lifecycle.onStreamSignal(searchId, { kind: "turnCompleted" });
-      await lifecycle.onStreamSignal(searchId, { kind: "turnCompleted" });
-      await lifecycle.onStreamSignal(searchId, { kind: "closed", reason: "BINDING_ENDED" });
+      const turnEnded = { kind: "turnEnded", interrupted: false, errorMessage: null } as const;
+      await lifecycle.onStreamSignal(searchId, turnEnded);
+      await lifecycle.onStreamSignal(searchId, turnEnded);
+      await lifecycle.onStreamSignal(searchId, { kind: "closed", reason: "BINDING_ENDED", errorMessage: null });
       expect(changes() - before).toBe(1);
       expect(state(searchId).failure_kind).toBe("incomplete");
     });
   });
 
-  describe("DS-003: one cause, one kind (run events)", () => {
-    const ended = (searchId: string, end: "failed" | "terminated" | "orphaned", lastErrorMessage: string | null = null) =>
-      createSearchLifecycleService(fake.context).onRunEnded({ ...bindingOf(searchId), lastErrorMessage }, end);
+  describe("run-end rules: run events", () => {
+    /** The run's end event: the binding has ended by the time it arrives (FAILED for a failed run, else TERMINATED). */
+    const ended = (searchId: string, family: SearchRunEnd["family"], reason: string | null = null, lastErrorMessage: string | null = null) => {
+      const binding = { ...bindingOf(searchId), status: family === "failed" ? "FAILED" as const : "TERMINATED" as const, lastErrorMessage };
+      fake.bindings.set(binding.bindingId, binding);
+      return createSearchLifecycleService(fake.context).onRunEnded(binding, { family, reason });
+    };
 
-    it("runFailed -> run_failed with the binding's error", async () => {
+    it("RUN_FAILED -> run_failed with the binding's error; the watch stays (a FAILED run still streams)", async () => {
       const searchId = await startSearch();
-      await ended(searchId, "failed", "provider quota exceeded");
+      await ended(searchId, "failed", null, "provider quota exceeded");
       expect(state(searchId)).toEqual({ status: "failed", failure_kind: "run_failed", failure_message: "provider quota exceeded" });
+      expect(fake.calls.unsubscribe).toEqual([]);
     });
 
-    it("runTerminated -> run_failed", async () => {
+    it.each(["user_stopped", "application_stopped", "runtime_terminated", null])("RUN_TERMINATED (%s) -> run_failed, watch ends", async (reason) => {
       const searchId = await startSearch();
-      await ended(searchId, "terminated");
+      await ended(searchId, "terminated", reason);
       expect(state(searchId)).toEqual({
         status: "failed",
         failure_kind: "run_failed",
         failure_message: "The run ended before delivering results.",
       });
+      expect(fake.calls.unsubscribe).toEqual([bindingOf(searchId).bindingId]);
     });
 
-    it("runOrphaned -> interrupted", async () => {
+    it("RUN_ORPHANED -> interrupted", async () => {
       const searchId = await startSearch();
       await ended(searchId, "orphaned");
       expect(state(searchId)).toEqual({ status: "failed", failure_kind: "interrupted", failure_message: INTERRUPTED_MESSAGE });
     });
 
+    it("Lead Radar's own idle shutdown (RUN_TERMINATED idle_shutdown) writes nothing: the turn end did", async () => {
+      const searchId = await startSearch();
+      const before = changes();
+      await ended(searchId, "terminated", IDLE_SHUTDOWN_REASON);
+      expect(state(searchId).status).toBe("running");
+      expect(changes()).toBe(before);
+    });
+
+    it("a RUN_TERMINATED that arrives after the run was reopened belongs to the earlier run and writes nothing", async () => {
+      const searchId = await startSearch();
+      const binding = bindingOf(searchId);
+      fake.bindings.set(binding.bindingId, { ...binding, status: "ATTACHED" });
+      await createSearchLifecycleService(fake.context).onRunEnded(binding, { family: "terminated", reason: "user_stopped" });
+      expect(state(searchId).status).toBe("running");
+    });
+
     it("a duplicate (at-least-once) or late run event changes nothing and notifies nothing", async () => {
       const searchId = await startSearch();
-      await ended(searchId, "failed", "first cause");
+      await ended(searchId, "failed", null, "first cause");
       const before = changes();
-      await ended(searchId, "failed", "first cause");
+      await ended(searchId, "failed", null, "first cause");
       await ended(searchId, "orphaned");
-      await ended(searchId, "terminated");
+      await ended(searchId, "terminated", "user_stopped");
       expect(state(searchId)).toMatchObject({ failure_kind: "run_failed", failure_message: "first cause" });
       expect(changes()).toBe(before);
     });
 
-    it("the runTerminated that follows a completed search does not turn it into a failure", async () => {
+    it("the RUN_TERMINATED that follows a completed search does not turn it into a failure", async () => {
       const searchId = await startSearch();
       const tools = createSearchResultService(fake.context);
       const { bindingId } = bindingOf(searchId);
@@ -218,8 +292,70 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       recordPosts(searchId);
       await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
       await tools.submitDrafts(bindingId, { drafts: [] });
-      await ended(searchId, "terminated");
+      await ended(searchId, "terminated", "user_stopped");
       expect(state(searchId).status).toBe("done");
+    });
+  });
+
+  describe("chat work ends on every run end (autobyteus-789)", () => {
+    /** A done search whose user sent a chat message: chat work is open and the run is attached. */
+    const doneWithChatWork = async () => {
+      const searchId = await startSearch();
+      const tools = createSearchResultService(fake.context);
+      const { bindingId } = bindingOf(searchId);
+      await tools.submitProfile(bindingId, profile);
+      recordPosts(searchId);
+      await tools.submitLeads(bindingId, { leads: [], queriesRun: queries });
+      await tools.submitDrafts(bindingId, { drafts: [] });
+      await createSearchLifecycleService(fake.context).beginChatWork(searchId);
+      expect(chatWork(searchId)).not.toBeNull();
+      return searchId;
+    };
+    const chatWork = (searchId: string) =>
+      fake.query<{ chat_work_since: string | null }>("SELECT chat_work_since FROM searches WHERE search_id = ?", searchId)[0]!.chat_work_since;
+
+    it("an idle turn end clears it; the search stays done", async () => {
+      const searchId = await doneWithChatWork();
+      const before = changes();
+      await observerOf(searchId).onEvent({ event: { type: "TURN_COMPLETED" } } as never);
+      expect(chatWork(searchId)).toBeNull();
+      expect(state(searchId).status).toBe("done");
+      expect(changes() - before).toBe(1);
+    });
+
+    it("a turn end with input waiting keeps it", async () => {
+      const searchId = await doneWithChatWork();
+      fake.behavior.idleAtTurnEnd = false;
+      await observerOf(searchId).onEvent({ event: { type: "TURN_COMPLETED" } } as never);
+      expect(chatWork(searchId)).not.toBeNull();
+    });
+
+    it.each([
+      ["RUN_FAILED", { family: "failed", reason: null }],
+      ["RUN_TERMINATED user_stopped", { family: "terminated", reason: "user_stopped" }],
+      ["RUN_ORPHANED", { family: "orphaned", reason: null }],
+    ] as const)("%s clears it", async (_name, end) => {
+      const searchId = await doneWithChatWork();
+      const binding = { ...bindingOf(searchId), status: end.family === "failed" ? "FAILED" as const : "TERMINATED" as const };
+      fake.bindings.set(binding.bindingId, binding);
+      await createSearchLifecycleService(fake.context).onRunEnded(binding, end);
+      expect(chatWork(searchId)).toBeNull();
+      expect(state(searchId).status).toBe("done");
+    });
+
+    it("a failed stream clears it and terminates the run", async () => {
+      const searchId = await doneWithChatWork();
+      await observerOf(searchId).onClosed!({ reason: "STREAM_FAILED" });
+      expect(chatWork(searchId)).toBeNull();
+      expect(fake.calls.terminate).toEqual([bindingOf(searchId).bindingId]);
+    });
+
+    it("Stop clears it, terminates the run and keeps the search done", async () => {
+      const searchId = await doneWithChatWork();
+      await createSearchLifecycleService(fake.context).stop(searchId);
+      expect(chatWork(searchId)).toBeNull();
+      expect(state(searchId).status).toBe("done");
+      expect(fake.calls.terminate).toEqual([bindingOf(searchId).bindingId]);
     });
   });
 
@@ -229,9 +365,9 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       await createSearchLifecycleService(fake.context).stop(searchId);
       expect(state(searchId)).toEqual({ status: "failed", failure_kind: "stopped", failure_message: "You stopped this search." });
       expect(fake.calls.terminate).toEqual([bindingOf(searchId).bindingId]);
-      // the runTerminated event that our termination causes changes nothing
+      // the RUN_TERMINATED event that our termination causes changes nothing
       const before = changes();
-      await createSearchLifecycleService(fake.context).onRunEnded(bindingOf(searchId), "terminated");
+      await createSearchLifecycleService(fake.context).onRunEnded(bindingOf(searchId), { family: "terminated", reason: "application_stopped" });
       expect(state(searchId).failure_kind).toBe("stopped");
       expect(changes()).toBe(before);
     });
@@ -273,6 +409,15 @@ describe("Search lifecycle: launch, failure rules and startup recovery", () => {
       expect(fake.calls.terminate.sort()).toEqual([bindingOf(first).bindingId, bindingOf(second).bindingId, doneBinding].sort());
       expect(fake.calls.terminate).not.toContain(stale.bindingId);
       expect(fake.calls.subscribe).toEqual([]);
+    });
+
+    it("ends every open chat work and tells the page", async () => {
+      insertRunningSearch(fake.context, { searchId: "chatting" });
+      fake.query("UPDATE searches SET status = 'done', chat_work_since = '2026-11-30T11:00:00.000Z' WHERE search_id = 'chatting'");
+      await createSearchLifecycleService(fake.context).recoverOnStart();
+      expect(fake.query("SELECT chat_work_since FROM searches WHERE search_id = 'chatting'")).toEqual([{ chat_work_since: null }]);
+      expect(state("chatting").status).toBe("done");
+      expect(fake.calls.notifications).toEqual([{ topic: "search-changed", payload: { searchId: "chatting" } }]);
     });
 
     it("does nothing when nothing is running and nothing is attached", async () => {

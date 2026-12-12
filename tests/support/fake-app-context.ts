@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,7 +10,20 @@ import {
 } from "@autobyteus/application-backend-sdk";
 import type { LeadRadarContext } from "../../src/backend/domain/lead-radar-context.js";
 
-const MIGRATION = join(import.meta.dirname, "../../src/backend/migrations/001_create_lead_radar_tables.sql");
+const MIGRATIONS = join(import.meta.dirname, "../../src/backend/migrations");
+
+/** Applies Lead Radar's migrations in order, as the host does. `upTo` stops after that file (an older version's database). */
+export const applyMigrations = (databasePath: string, upTo?: string): void => {
+  const db = new DatabaseSync(databasePath);
+  try {
+    for (const file of readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql")).sort()) {
+      db.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
+      if (file === upTo) break;
+    }
+  } finally {
+    db.close();
+  }
+};
 
 /** The declared defaults with the required Tavily key set, as the host gives them once Studio let the user in. */
 export const DEFAULT_SNAPSHOT: ApplicationConfigurationSnapshot = {
@@ -42,9 +55,7 @@ const makeBinding = (launchRequestId: string, bindingId: string, status: FakeBin
 export const createFakeAppContext = () => {
   const dir = mkdtempSync(join(tmpdir(), "lead-radar-test-"));
   const appDatabasePath = join(dir, "app.sqlite");
-  const db = new DatabaseSync(appDatabasePath);
-  db.exec(readFileSync(MIGRATION, "utf8"));
-  db.close();
+  applyMigrations(appDatabasePath);
 
   const bindings = new Map<string, ApplicationAgentBinding>();
   const observers = new Map<string, ApplicationAgentEventStreamObserver>();
@@ -55,6 +66,9 @@ export const createFakeAppContext = () => {
     subscribe: [] as string[],
     unsubscribe: [] as string[],
     notifications: [] as Array<{ topic: string; payload: unknown }>,
+    reopen: [] as string[],
+    shutDownIfIdle: [] as string[],
+    sendInput: [] as Array<{ bindingId: string; text: string | undefined }>,
     resolvedSecrets: [] as string[],
   };
   const behavior = {
@@ -69,6 +83,12 @@ export const createFakeAppContext = () => {
     snapshot: DEFAULT_SNAPSHOT as ApplicationConfigurationSnapshot,
     /** What `configuration.resolveSecret("tavilyApiKey")` gives, or the error code it fails with. */
     tavilyKey: "tvly-synthetic-key-000" as string | "NOT_SET" | "VAULT_UNAVAILABLE",
+    /** Whether the run is quiet at a turn end: `shutDownIfIdle` then ends the binding (TERMINATED) and answers true. */
+    idleAtTurnEnd: true,
+    /** What `agentExecution.reopen` rejects with (the node could not restore the run). */
+    reopenError: null as Error | null,
+    /** What `agentExecution.sendInput` rejects with (e.g. a runtime that is not signed in). */
+    sendInputError: null as Error | null,
   };
   let bindingCounter = 0;
 
@@ -144,7 +164,33 @@ export const createFakeAppContext = () => {
       findByLaunchRequestId: async (launchRequestId) =>
         [...bindings.values()].find((binding) => binding.launchRequestId === launchRequestId) ?? null,
       startAgentTeam: async () => { throw new Error("not used"); },
-      sendInput: async () => { throw new Error("not used"); },
+      sendInput: async ({ address, input }) => {
+        calls.sendInput.push({ bindingId: address.bindingId, text: input.text });
+        if (behavior.sendInputError) throw behavior.sendInputError;
+        const binding = bindings.get(address.bindingId);
+        if (!binding) throw new Error("No such binding.");
+        return binding;
+      },
+      reopen: async (bindingId) => {
+        calls.reopen.push(bindingId);
+        if (behavior.reopenError) throw behavior.reopenError;
+        const binding = bindings.get(bindingId);
+        if (!binding) throw new Error("No such binding.");
+        if (binding.status !== "TERMINATED") return binding;
+        const reopened = { ...binding, status: "ATTACHED" as const, terminatedAt: null };
+        bindings.set(bindingId, reopened);
+        return reopened;
+      },
+      shutDownIfIdle: async (bindingId) => {
+        calls.shutDownIfIdle.push(bindingId);
+        const binding = bindings.get(bindingId) ?? null;
+        if (!binding || !behavior.idleAtTurnEnd || (binding.status !== "ATTACHED" && binding.status !== "FAILED")) {
+          return { shutDown: false, binding };
+        }
+        const ended = { ...binding, status: "TERMINATED" as const };
+        bindings.set(bindingId, ended);
+        return { shutDown: true, binding: ended };
+      },
     },
   };
 

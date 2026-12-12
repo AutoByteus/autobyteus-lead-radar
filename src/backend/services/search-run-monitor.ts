@@ -1,18 +1,24 @@
-import type { ApplicationAgentExecution, ApplicationAgentEventStreamSubscription } from "@autobyteus/application-backend-sdk";
+import type {
+  ApplicationAgentEventStreamClose,
+  ApplicationAgentExecution,
+  ApplicationAgentEventStreamSubscription,
+} from "@autobyteus/application-backend-sdk";
 
-/** What a followed run tells Lead Radar about itself; SearchLifecycleService decides what each one means. */
+/**
+ * What a followed run tells Lead Radar about itself; SearchLifecycleService decides what each one means
+ * (autobyteus-789, "Lead Radar run-end rules"). `errorMessage`: the last error of the current turn (a failed turn sends
+ * `ERROR`, then the event that ends it), or null.
+ */
 export type SearchStreamSignal =
-  | { kind: "turnCompleted" }
-  | { kind: "turnInterrupted" }
-  | { kind: "error"; message: string }
-  | { kind: "closed"; reason: string }
+  | { kind: "turnEnded"; interrupted: boolean; errorMessage: string | null }
+  | { kind: "closed"; reason: ApplicationAgentEventStreamClose["reason"]; errorMessage: string | null }
   | { kind: "followFailed" };
 
 export type SearchStreamSignalReceiver = {
   onStreamSignal: (searchId: string, signal: SearchStreamSignal) => Promise<void>;
 };
 
-type Watch = { subscription: ApplicationAgentEventStreamSubscription | null };
+type Watch = { subscription: ApplicationAgentEventStreamSubscription | null; lastError: string | null };
 
 /**
  * The open stream subscriptions of the worker process, one per watched search. The map is the one process-wide
@@ -22,6 +28,9 @@ type Watch = { subscription: ApplicationAgentEventStreamSubscription | null };
  */
 const watches = new Map<string, Watch>();
 
+/** Whether the worker follows the search's run now (a chat send watches again after a reopen). */
+export const isWatched = (searchId: string): boolean => watches.has(searchId);
+
 export const watchSearchRun = async (input: {
   agentExecution: ApplicationAgentExecution;
   searchId: string;
@@ -29,7 +38,7 @@ export const watchSearchRun = async (input: {
   receiver: SearchStreamSignalReceiver;
 }): Promise<void> => {
   const { agentExecution, searchId, bindingId, receiver } = input;
-  const watch: Watch = { subscription: null };
+  const watch: Watch = { subscription: null, lastError: null };
   watches.set(searchId, watch);
 
   const forward = async (signal: SearchStreamSignal): Promise<void> => {
@@ -40,18 +49,26 @@ export const watchSearchRun = async (input: {
       console.error(`Lead Radar could not handle a ${signal.kind} signal of search ${searchId}:`, error);
     }
   };
+  const endTurn = (interrupted: boolean): Promise<void> => {
+    const errorMessage = watch.lastError;
+    watch.lastError = null;
+    return forward({ kind: "turnEnded", interrupted, errorMessage });
+  };
 
   try {
     watch.subscription = await agentExecution.subscribeEventStream(
       { bindingId, memberAddress: null },
       {
         onEvent: async ({ event }) => {
-          if (event.type === "TURN_COMPLETED") await forward({ kind: "turnCompleted" });
-          else if (event.type === "TURN_INTERRUPTED") await forward({ kind: "turnInterrupted" });
-          else if (event.type === "ERROR") await forward({ kind: "error", message: event.message });
+          if (event.type === "TURN_STARTED") watch.lastError = null;
+          else if (event.type === "ERROR") watch.lastError = event.message;
+          else if (event.type === "TURN_COMPLETED") await endTurn(false);
+          else if (event.type === "TURN_INTERRUPTED") await endTurn(true);
         },
-        onError: (error) => forward({ kind: "error", message: error.message }),
-        onClosed: (close) => forward({ kind: "closed", reason: close.reason }),
+        onError: (error) => {
+          watch.lastError = error.message;
+        },
+        onClosed: (close) => forward({ kind: "closed", reason: close.reason, errorMessage: watch.lastError }),
       },
     );
   } catch (error) {

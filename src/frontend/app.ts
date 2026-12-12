@@ -1,9 +1,17 @@
 import { startApplication, type ApplicationBootstrappedContext } from "@autobyteus/application-frontend-sdk";
+import { mountAgentChat } from "@autobyteus/application-frontend-sdk/agent-chat";
+import { MAX_REQUEST_LENGTH } from "../backend/domain/lead-radar-model.js";
+import { changeNotes, type ChangeTarget } from "./change-notes.js";
 import { renderDetail, renderHistory, renderSettingsLine, updateTimer } from "./lead-radar-renderer.js";
+import { CHAT_SUGGESTIONS, searchConversation } from "./search-chat.js";
 import type { Actions, SearchDetail, SearchListItem, SettingsSummary } from "./view-model.js";
 
 const SEARCH_CHANGED_TOPIC = "search-changed";
 const TOAST_MILLISECONDS = 2500;
+/** The search box grows to four lines of 24 px (plus its padding and border), then scrolls. */
+const REQUEST_BOX_MAX_HEIGHT = 4 * 24 + 26;
+/** The count shows from 80% of the limit. */
+const REQUEST_COUNT_FROM = MAX_REQUEST_LENGTH * 0.8;
 
 const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrappedContext): void => {
   const { backend, notifications } = applicationClient;
@@ -13,7 +21,9 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
   const find = <T extends HTMLElement>(selector: string): T => rootElement.querySelector(selector) as T;
   const elements = {
     form: find<HTMLFormElement>("#search-form"),
-    target: find<HTMLInputElement>("#target"),
+    request: find<HTMLTextAreaElement>("#request"),
+    requestCount: find("#request-count"),
+    page: find("main.page"),
     startButton: find<HTMLButtonElement>("#start-button"),
     formError: find("#form-error"),
     settings: find("#settings"),
@@ -34,6 +44,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   const query = <T>(name: string, input?: unknown): Promise<T> => backend.query(name, input) as Promise<T>;
+  const command = (name: string, input: unknown): Promise<unknown> => backend.command(name, input);
   const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
   const showToast = (message: string): void => {
@@ -75,8 +86,13 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     const requested = state.selectedSearchId;
     const detail = await query<SearchDetail>("getSearch", { searchId: requested });
     if (requested !== state.selectedSearchId) return;
+    const previous = state.detail;
     state.detail = detail;
     drawDetail();
+    showSearchInChat(detail);
+    // What the agent changed since the last reading is noted in the chat, with Show (DC-L07).
+    const notes = previous ? changeNotes(previous, detail) : [];
+    for (const note of notes) chat.addNote({ text: note.text, action: { label: "Show", run: () => showInPage(note.target) } });
   };
 
   const select = async (searchId: string): Promise<void> => {
@@ -99,6 +115,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     state.detail = null;
     drawHistory();
     drawDetail();
+    showSearchInChat(null);
   };
 
   /** After the list was read: a shown search that is gone (deleted here or in another window) gives way to the first. */
@@ -129,14 +146,15 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     }
   };
 
-  /** Starts a search for a target; a refusal stays in the form, where the user can act on it. */
-  const startSearch = async (target: string): Promise<void> => {
+  /** Starts a search for the user's sentence; a refusal stays in the form, where the user can act on it. */
+  const startSearch = async (request: string): Promise<void> => {
     showFormError(null);
     elements.startButton.disabled = true;
     try {
       await refreshSettings();
-      const { searchId } = (await backend.command("startSearch", { target })) as { searchId: string };
-      elements.target.value = "";
+      const { searchId } = (await command("startSearch", { request })) as { searchId: string };
+      elements.request.value = "";
+      fitRequestBox();
       await refreshList();
       await select(searchId);
     } catch (error) {
@@ -146,18 +164,58 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     }
   };
 
+  // ---- The chat with the shown search's agent (DC-L05): the framework's panel, one conversation per search. ----
+  const chat = mountAgentChat({
+    client: applicationClient,
+    agentName: "Lead Finder",
+    placeholder: "Ask about these leads, or ask for more",
+    suggestions: CHAT_SUGGESTIONS,
+    launcherLabel: "Chat with the agent",
+    emptyTitle: "Ask Lead Finder about this search",
+    emptyText: "Questions, more leads, other drafts. The results update as it works.",
+    roomFor: elements.page,
+    conversation: null,
+  });
+  chat.showLauncher(false);
+  /** The conversation the panel shows: the shown search's binding (a search whose agent never started has none). */
+  let chatShows: string | null = null;
+  const showSearchInChat = (search: SearchDetail | null): void => {
+    const conversation = search ? searchConversation(command, search) : null;
+    const key = conversation ? conversation.address.bindingId : null;
+    if (search) chat.setSubtitle(search.profile?.productName ?? search.request);
+    if (key === chatShows) return;
+    chatShows = key;
+    chat.setConversation(conversation);
+    chat.showLauncher(conversation !== null);
+    if (!conversation) chat.close();
+  };
+
+  /** A note's Show: the page scrolls to what changed and highlights it. */
+  const showInPage = (target: ChangeTarget): void => {
+    const first =
+      target.kind === "leads"
+        ? target.leadIds[0] && rootElement.querySelector<HTMLElement>(`[data-lead-id="${CSS.escape(target.leadIds[0])}"]`)
+        : target.draftIds[0] && rootElement.querySelector<HTMLElement>(`[data-draft-id="${CSS.escape(target.draftIds[0])}"]`);
+    const element = first || rootElement.querySelector<HTMLElement>(target.kind === "leads" ? "#leads-card" : "#drafts-card");
+    if (!element) return;
+    element.scrollIntoView({ behavior: "smooth", block: "start" });
+    element.classList.remove("flash");
+    void element.offsetWidth; // restarts the highlight when Show is pressed again
+    element.classList.add("flash");
+  };
+
   const actions: Actions = {
-    stopSearch: (searchId) => void guarded(() => backend.command("stopSearch", { searchId })),
+    stopSearch: (searchId) => void guarded(() => command("stopSearch", { searchId })),
     deleteSearch: (search) => {
       if (state.deleting) return;
       const stopped = search.status === "running" ? " The search is stopped first." : "";
-      const question = `Delete the search for ${search.target}?${stopped} Its leads, drafts and the agent's run are deleted. This can't be undone.`;
+      const question = `Delete the search for ${search.profile?.productName ?? search.request}?${stopped} Its leads, drafts and the agent's run are deleted. This can't be undone.`;
       if (!window.confirm(question)) return;
       state.deleting = true;
       drawDetail();
       void guarded(async () => {
         try {
-          await backend.command("deleteSearch", { searchId: search.searchId });
+          await command("deleteSearch", { searchId: search.searchId });
           await refreshList();
           await reconcileSelection(null);
         } finally {
@@ -166,11 +224,12 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
         }
       });
     },
-    runAgain: (target) => {
-      elements.target.value = target;
-      void startSearch(target);
+    runAgain: (request) => {
+      elements.request.value = request;
+      fitRequestBox();
+      void startSearch(request);
     },
-    setDraftDecision: (draftId, decision) => void guarded(() => backend.command("setDraftDecision", { draftId, decision })),
+    setDraftDecision: (draftId, decision) => void guarded(() => command("setDraftDecision", { draftId, decision })),
     startEdit: (draftId, text) => {
       state.editingDraftId = draftId;
       state.editText = text;
@@ -184,7 +243,7 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
     },
     saveEdit: (draftId) =>
       void guarded(async () => {
-        await backend.command("saveDraftEdit", { draftId, text: state.editText });
+        await command("saveDraftEdit", { draftId, text: state.editText });
         state.editingDraftId = null;
         await refreshDetail();
       }),
@@ -195,14 +254,32 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
       }),
   };
 
+  // The search box (DC-L01): it grows with the sentence up to four lines; Enter starts, Shift+Enter adds a line; a count
+  // shows near the limit (red over it; the backend's refusal names the limit).
+  const fitRequestBox = (): void => {
+    const box = elements.request;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, REQUEST_BOX_MAX_HEIGHT)}px`;
+    const length = box.value.length;
+    elements.requestCount.hidden = length < REQUEST_COUNT_FROM;
+    elements.requestCount.textContent = `${length.toLocaleString("en-US")} / ${MAX_REQUEST_LENGTH.toLocaleString("en-US")}`;
+    elements.requestCount.classList.toggle("over", length > MAX_REQUEST_LENGTH);
+  };
+  elements.request.addEventListener("input", fitRequestBox);
+  elements.request.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      elements.form.requestSubmit();
+    }
+  });
   elements.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const target = elements.target.value.trim();
-    if (!target) {
-      showFormError("Type a website or product name, up to 300 characters.");
+    const request = elements.request.value.trim();
+    if (!request) {
+      showFormError("Write a website, a product name or a sentence about it.");
       return;
     }
-    void startSearch(target);
+    void startSearch(request);
   });
 
   notifications.subscribe((message) => {

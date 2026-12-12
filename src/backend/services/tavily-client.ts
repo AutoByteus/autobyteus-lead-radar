@@ -1,3 +1,4 @@
+import type { TavilyTimeRange } from "../domain/lead-radar-model.js";
 import type { TavilyResultRow } from "../repositories/tavily-query-repository.js";
 
 const TAVILY_URL = "https://api.tavily.com";
@@ -9,7 +10,10 @@ const REQUEST_TIMEOUT_MS = 30_000;
  */
 export type TavilyFailure = { kind: "key_refused" } | { kind: "no_credits" } | { kind: "bad_query" } | { kind: "unavailable" };
 
-export type TavilySearchOutcome = { kind: "answered"; results: TavilyResultRow[] } | TavilyFailure;
+/** One answered result: what is recorded, and the date the source reports (`YYYY-MM-DD`), which only the agent receives. */
+export type TavilyAnsweredResult = TavilyResultRow & { publishedDate: string | null };
+
+export type TavilySearchOutcome = { kind: "answered"; results: TavilyAnsweredResult[] } | TavilyFailure;
 
 export type TavilyExtractOutcome = { kind: "answered"; text: string } | TavilyFailure;
 
@@ -20,7 +24,7 @@ export type TavilySearchRequest = {
   searchDepth: "basic" | "advanced";
   maxResults: number;
   includeDomains?: readonly string[];
-  timeRange?: "year";
+  timeRange?: TavilyTimeRange;
   topic?: "news";
 };
 
@@ -32,13 +36,27 @@ export type TavilyClient = {
 
 const asText = (value: unknown): string => (typeof value === "string" ? value : "");
 
-const parseResults = (body: unknown): TavilyResultRow[] | null => {
+/** Tavily's `published_date` as `YYYY-MM-DD`, or null when it gives none or one that is not a date. */
+export const toPublishedDate = (value: unknown): string | null => {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const iso = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
+  if (iso) return iso[1]!;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString().slice(0, 10);
+};
+
+const parseResults = (body: unknown): TavilyAnsweredResult[] | null => {
   const results = (body as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return null;
   return results
-    .map((result) => result as { url?: unknown; title?: unknown; content?: unknown })
+    .map((result) => result as { url?: unknown; title?: unknown; content?: unknown; published_date?: unknown })
     .filter((result) => typeof result.url === "string" && result.url.length > 0)
-    .map((result) => ({ url: result.url as string, title: asText(result.title), content: asText(result.content) }));
+    .map((result) => ({
+      url: result.url as string,
+      title: asText(result.title),
+      content: asText(result.content),
+      publishedDate: toPublishedDate(result.published_date),
+    }));
 };
 
 const failureOf = (status: number): TavilyFailure => {
@@ -71,6 +89,7 @@ export const createTavilyClient = (fetchFn: typeof fetch = fetch): TavilyClient 
         query: request.query,
         search_depth: request.searchDepth,
         max_results: request.maxResults,
+        include_published_date: true,
       };
       if (request.includeDomains) body.include_domains = request.includeDomains;
       if (request.timeRange) body.time_range = request.timeRange;

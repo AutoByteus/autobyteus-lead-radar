@@ -53,8 +53,18 @@ const STATUS_PILLS = {
   failed: { label: "Failed", tone: "danger" },
 } as const;
 
-const statusPill = (status: SearchDetail["status"]): HTMLElement =>
-  h("span", { class: `pill pill-${STATUS_PILLS[status].tone}` }, STATUS_PILLS[status].label);
+/**
+ * The search's own status follows the agent (DC-L06): "Working" while it works from a chat message, "Stopped" when the
+ * user stopped the first search; otherwise Running, Done or Failed.
+ */
+const statusPill = (search: { status: SearchDetail["status"]; working: boolean; stopped: boolean }): HTMLElement =>
+  search.working
+    ? h("span", { class: "pill pill-accent", "data-testid": "status-working" }, "Working")
+    : search.stopped
+      ? h("span", { class: "pill pill-warning", "data-testid": "status-stopped" }, "Stopped")
+      : h("span", { class: `pill pill-${STATUS_PILLS[search.status].tone}` }, STATUS_PILLS[search.status].label);
+
+const isStopped = (search: SearchDetail): boolean => search.failureKind === "stopped";
 
 const TONE_LABELS = { friendly: "Friendly tone", professional: "Professional tone", short: "Short drafts" };
 
@@ -116,11 +126,11 @@ export const renderHistory = (
           class: `history-item${search.searchId === selectedSearchId ? " selected" : ""}`,
           onclick: () => onSelect(search.searchId),
         },
-        h("span", { class: "history-target" }, search.productName ?? search.target),
+        h("span", { class: "history-target" }, search.productName ?? search.request),
         h(
           "span",
           { class: "history-meta" },
-          statusPill(search.status),
+          statusPill(search),
           h("span", {}, `${search.leadCount} leads`),
           h("span", {}, formatDate(search.createdAt)),
         ),
@@ -156,7 +166,7 @@ const progressCard = (search: SearchDetail, now: number, actions: Actions): HTML
       h("button", { type: "button", class: "btn btn-danger", onclick: () => actions.stopSearch(search.searchId) }, "Stop"),
     ),
     stepper(search),
-    h("p", { class: "progress-note" }, "This usually takes 3 to 5 minutes. You can leave this page open or come back later."),
+    h("p", { class: "progress-note" }, "This usually takes 3 to 5 minutes. You can leave this page open, or open the chat to tell the agent what to pay attention to."),
   );
 
 const failureCard = (search: SearchDetail): HTMLElement | null => {
@@ -203,15 +213,18 @@ export const renderDetail = (container: HTMLElement, search: SearchDetail | null
       h(
         "div",
         { class: "detail-heading" },
-        h("h2", { class: "detail-title" }, search.target),
+        // The title is the product's name once the agent knows it; the user's sentence stays under it, in full (DC-L02).
+        h("h2", { class: "detail-title" }, search.profile?.productName ?? search.request),
+        search.profile &&
+          h("p", { class: "detail-request", "data-testid": "detail-request" }, h("span", { class: "muted" }, "You asked: "), `“${search.request}”`),
         h("span", { class: "muted" }, `Started ${formatDate(search.createdAt)}`),
         searchSettingsLine(search.settings),
       ),
       h(
         "div",
         { class: "detail-actions" },
-        statusPill(search.status),
-        search.status !== "running" && h("span", { class: "muted" }, ` · took ${elapsedOf(search, ui.now)}`),
+        statusPill({ status: search.status, working: search.working, stopped: isStopped(search) }),
+        search.status !== "running" && !search.working && h("span", { class: "muted" }, ` · took ${elapsedOf(search, ui.now)}`),
         h(
           "button",
           { type: "button", class: "btn btn-danger", disabled: ui.deleting, onclick: () => actions.deleteSearch(search) },
@@ -220,9 +233,10 @@ export const renderDetail = (container: HTMLElement, search: SearchDetail | null
       ),
     ),
     search.status === "running" && progressCard(search, ui.now, actions),
-    search.status === "failed" && failureCard(search),
+    // A stopped search keeps what the agent found, and the chat can go on with it: its pill says so, not an alert.
+    search.status === "failed" && !isStopped(search) && failureCard(search),
     search.profile && profileCard(search.profile),
-    (search.status === "done" || search.leads.length > 0) && leadsCard(search, actions),
+    (search.status === "done" || isStopped(search) || search.leads.length > 0) && leadsCard(search, ui.now, actions),
     companiesCard(search.companies),
     draftsCard(search, ui, actions),
   ];
