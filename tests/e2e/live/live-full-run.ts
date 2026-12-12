@@ -12,6 +12,8 @@
 // Lead Radar needs the key for every search (design SR-008): without one the search is refused, which `API-16` covers.
 // The node starts on its own port and data folder under a throwaway directory, never ~/.autobyteus or port 8000. Prompts of a
 // live run are synthetic. To see what the model is sent, point the host at tests/e2e/live/lm-proxy.mjs.
+// LIVE_RUN_CHAT="<message>|<message>|…": after the search ends, each message is sent in the search's chat and waited for;
+// the tools the agent called and its reply are read back from the conversation (autobyteus-789).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -73,7 +75,7 @@ try {
   }
   const set = await node.rest("PUT", `/applications/${encodeURIComponent(id)}/configuration`, { changes: [{ key: "tavilyApiKey", action: "SET_SECRET", secret: key }] });
   console.log("set key", set.status);
-  const started = await node.command(id, "startSearch", { target: TARGET });
+  const started = await node.command(id, "startSearch", { request: TARGET });
   console.log(stamp(), "startSearch", started.status, JSON.stringify(started.body).slice(0, 300));
   const searchId = (started.body as { result?: { searchId?: string } })?.result?.searchId;
   const t0 = Date.now();
@@ -103,6 +105,55 @@ try {
     console.log("FINAL", JSON.stringify({ status: r.status, stage: r.stage, failureKind: r.failureKind, failureMessage: r.failureMessage, profile: r.profile ?? null, queriesRun: r.queriesRun, leads: r.leads?.length, companies: r.companies?.length, drafts: (r.leads ?? []).filter((lead: any) => lead.draft).length }, null, 1).slice(0, 3000));
     for (const lead of (r.leads ?? []).slice(0, 12)) console.log("lead", JSON.stringify({ score: lead.score, kind: lead.kind, quoteCheck: lead.quoteCheck, platform: lead.platform, url: lead.url, quote: String(lead.quote ?? "").slice(0, 90), draft: lead.draft ? String(lead.draft.text).slice(0, 140) : null }));
     for (const company of (r.companies ?? []).slice(0, 5)) console.log("company", JSON.stringify(company).slice(0, 220));
+  }
+  // The chat (autobyteus-789): messages the founder sends a finished search, each to the end of its work. What the agent
+  // did is read back from the search's conversation (the tool calls of the turn and its last reply).
+  const chat = (process.env.LIVE_RUN_CHAT ?? "").split("|").map((text) => text.trim()).filter(Boolean);
+  if (final && searchId && chat.length > 0) {
+    const r0 = final as Record<string, any>;
+    const pagePath = await node.pagePath(id);
+    // Entries already printed, by ID (an earlier page may not read: the newest page alone still gives each turn's own).
+    const seen = new Set<string>();
+    const readConversation = async (): Promise<Array<Record<string, any>>> => {
+      const detail = (await node.query(id, "getSearch", { searchId })).body as { result: Record<string, any> };
+      const bindingId = detail.result.conversation?.bindingId;
+      if (!bindingId) return [];
+      const entries: Array<Record<string, any>> = [];
+      let before: string | null = null;
+      for (let pages = 0; pages < 20; pages += 1) {
+        const reply = await node.rest("GET", `${pagePath}/agent-conversations/${encodeURIComponent(bindingId)}${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+        if (reply.status !== 200) { console.log("conversation read", reply.status, JSON.stringify(reply.body).slice(0, 200)); break; }
+        entries.unshift(...(reply.body.entries as Array<Record<string, any>>));
+        before = reply.body.earlier;
+        if (!before) break;
+      }
+      return entries;
+    };
+    for (const entry of await readConversation()) seen.add(String(entry.entryId));
+    console.log("leads before the chat", JSON.stringify((r0.leads ?? []).map((lead: any) => ({ score: lead.score, postedAt: lead.postedAt ?? null, url: lead.url }))));
+    for (const text of chat) {
+      const sent = await node.command(id, "sendChatMessage", { searchId, text });
+      console.log(stamp(), "CHAT >", text, "->", sent.status, JSON.stringify(sent.body).slice(0, 200));
+      const t1 = Date.now();
+      let after: Record<string, any> | null = null;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      while ((Date.now() - t1) / 1000 < Number(WAIT)) {
+        const reply = await node.query(id, "getSearch", { searchId });
+        const r = (reply.body as { result: Record<string, any> }).result;
+        if (r && r.working === false) { after = r; break; }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      if (!after) { console.log(stamp(), "CHAT TIMED OUT while working"); break; }
+      const entries = await readConversation();
+      const fresh = entries.filter((entry) => !seen.has(String(entry.entryId)));
+      for (const entry of fresh) seen.add(String(entry.entryId));
+      for (const entry of fresh) {
+        if (entry.kind === "TOOL_CALL") console.log("  tool", entry.toolName, entry.outcome, JSON.stringify(entry.arguments ?? {}).slice(0, 300), entry.error ? `error=${String(entry.error).slice(0, 200)}` : "");
+        if (entry.kind === "AGENT_TEXT") console.log("  reply", String(entry.text).slice(0, 400));
+        if (entry.kind === "TURN_FAILURE") console.log("  TURN_FAILURE", entry.message);
+      }
+      console.log(stamp(), "after", JSON.stringify({ status: after.status, failureKind: after.failureKind, leads: (after.leads ?? []).map((lead: any) => ({ score: lead.score, postedAt: lead.postedAt ?? null, url: lead.url, draft: lead.draft ? { decision: lead.draft.decision, text: String(lead.draft.text).slice(0, 160) } : null })) }).slice(0, 4000));
+    }
   }
   if (tavily) {
     console.log("tavily calls", tavily.calls.length, JSON.stringify(tavily.calls.map((c) => ({ path: c.path, authorizationIsKey: c.authorization === `Bearer ${key}`, original: c.originalUrl, query: c.body.query ?? c.body.urls, depth: c.body.search_depth ?? c.body.extract_depth, max: c.body.max_results, domains: c.body.include_domains }))).slice(0, 3000));

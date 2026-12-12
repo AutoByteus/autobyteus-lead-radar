@@ -10,12 +10,20 @@ export const MODEL_KEY = "lr-fixture";
 export type ModelRequest = {
   /** Counts every request this server answered, across conversations. */
   index: number;
-  /** The target named in the launch message (`Find leads for this target: <target>`), or null. */
-  target: string | null;
+  /** The user's sentence named in the launch message (`The user's request: <request>`), or null. */
+  request: string | null;
   /** The launch message (the first user message). */
   launchMessage: string;
+  /** The last user message: a chat message after the launch, or the launch itself. */
+  lastUserMessage: string;
+  /** How many user messages the conversation holds (1 = the launch only). */
+  userMessageCount: number;
+  /** The system prompt the runtime sent (the agent's instructions). */
+  systemPrompt: string;
   /** Contents of the tool-result messages so far, in order: what the previous steps got back. */
   toolResults: string[];
+  /** The tool results after the last user message: the steps of the current turn. */
+  turnToolResults: string[];
   /** The names of the tools the provider request carried. */
   toolNames: string[];
   /** The raw request body, kept so a test can search what the model was shown. */
@@ -51,12 +59,17 @@ const parseRequest = (body: string, headers: string, index: number): ModelReques
   const parsed = JSON.parse(body) as { messages?: Array<{ role: string; content?: unknown }>; tools?: Array<{ function?: { name?: string } }> };
   const messages = parsed.messages ?? [];
   const launchMessage = messageText(messages.find((message) => message.role === "user") ?? {});
-  const target = /Find leads for this target: (.*)/.exec(launchMessage)?.[1] ?? null;
+  const request = /The user's request: (.*)/.exec(launchMessage)?.[1] ?? null;
+  const lastUserAt = messages.map((message) => message.role).lastIndexOf("user");
   return {
     index,
-    target,
+    request,
     launchMessage,
+    lastUserMessage: lastUserAt === -1 ? "" : messageText(messages[lastUserAt]!),
+    userMessageCount: messages.filter((message) => message.role === "user").length,
+    systemPrompt: messages.filter((message) => message.role === "system").map(messageText).join("\n"),
     toolResults: messages.filter((message) => message.role === "tool").map(messageText),
+    turnToolResults: messages.slice(lastUserAt + 1).filter((message) => message.role === "tool").map(messageText),
     toolNames: (parsed.tools ?? []).map((tool) => tool.function?.name ?? ""),
     body,
     headers,

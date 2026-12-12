@@ -27,14 +27,15 @@
  * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<path> npx vitest run tests/e2e --no-watch --no-file-parallelism
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POSTS, PRODUCT_PAGE, quoteOf } from "./support/corpus.js";
+import { POST_AGE_DAYS, POSTS, PRODUCT_PAGE, dayOf, quoteOf } from "./support/corpus.js";
 import {
-  ALL_PLATFORMS, PROFILE, PROFILE_WITH_SITE, after, appRows, bindingOf, byTarget, callTool, closing, e2eEnabled, filesHolding, findFiles, gate, heldBy, holdReader, lastToolText,
+  ALL_PLATFORMS, PROFILE, PROFILE_WITH_SITE, after, appRows, bindingOf, byRequest, callTool, closing, e2eEnabled, filesHolding, findFiles, gate, heldBy, holdReader, lastToolText,
   makeSyntheticKey, playSteps, runSearch, sleep, startEnvironment, toolTexts, waitFor, waitRunFreed,
-  type Environment, type Json,
+  conversationOf, runEventsOf, searchThenChat, sendChat, waitWorkEnded,
+  type Environment, type Json, type Step,
 } from "./support/harness.js";
 import { answerFromCorpus, type TavilyBehavior } from "./support/tavily-stub.js";
-import type { ModelReply } from "./support/scripted-model.js";
+import type { ModelReply, ModelRequest } from "./support/scripted-model.js";
 
 const DISCLOSURE = "disclosure: I'm Ryan and I work on Cal.com";
 const key = makeSyntheticKey();
@@ -42,7 +43,8 @@ const TAVILY_ENDPOINTS = ["https://api.tavily.com/search", "https://api.tavily.c
 const INTERRUPTED = "The search was interrupted: AutoByteus or the Lead Radar app restarted while it was running.";
 const KEY_FIRST = "Add your Tavily API key in Lead Radar's settings.";
 const NO_SITE = "Choose at least one site to search in Lead Radar's settings.";
-const BAD_TARGET = "Type a website or product name, up to 300 characters.";
+const EMPTY_REQUEST = "Write a website, a product name or a sentence about it.";
+const TOO_LONG = "That is 1,001 characters. Keep it to 1,000.";
 let environment: Environment;
 
 const KEYS = ["disclosureName", "draftTone", "platforms", "maxLeads", "tavilyApiKey"];
@@ -138,7 +140,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     const modelBefore = environment.model.requests.length;
     const tavilyBefore = environment.tavily.calls.length;
     const refusalOf = async (target: string): Promise<string> => {
-      const reply = await environment.node.command(environment.applicationId, "startSearch", { target });
+      const reply = await environment.node.command(environment.applicationId, "startSearch", { request: target });
       expect(reply.status, `startSearch ${JSON.stringify(target)}`).toBeGreaterThanOrEqual(400);
       return JSON.stringify(reply.body);
     };
@@ -146,7 +148,10 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     // The checks run in this order: the target, the sites, the key.
     expect((await setSettings({ platforms: [] })).status).toBe(200);
     expect((await environment.query("getSettings")).platforms).toEqual([]);
-    for (const target of ["", "   ", "x".repeat(301)]) expect(await refusalOf(target), `target length ${target.length}`).toContain(BAD_TARGET);
+    for (const target of ["", "   "]) expect(await refusalOf(target), `request length ${target.length}`).toContain(EMPTY_REQUEST);
+    expect(await refusalOf("x".repeat(1_001)), "request of 1,001 characters").toContain(TOO_LONG);
+    // 1,000 characters pass the length check: the next check (no site) refuses it.
+    expect(await refusalOf("x".repeat(1_000)), "request of 1,000 characters").toContain(NO_SITE);
     expect(await refusalOf("cal.com"), "no site, no key").toContain(NO_SITE);
     await setSettings({ platforms: ALL_PLATFORMS });
     expect(await refusalOf("cal.com"), "all sites, no key").toContain(KEY_FIRST);
@@ -190,7 +195,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     );
     const callsBefore = environment.tavily.calls.length;
     const started = Date.now();
-    const { searchId } = await environment.command("startSearch", { target: "cal.com" });
+    const { searchId } = await environment.command("startSearch", { request: "cal.com" });
     // Before the profile arrives the search is reading the product; the model is held so the stage can be seen.
     expect((await environment.detail(searchId)).stage).toBe("reading_product");
     pageGate.release();
@@ -205,8 +210,8 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     expect(final.status).toBe("done");
 
     // The launch message is built from the stored search: sites, limit, tone, disclosure and the two Tavily tools.
-    const launch = environment.model.requests.find((request) => request.target === "cal.com")!.launchMessage;
-    expect(launch).toContain("Find leads for this target: cal.com");
+    const launch = environment.model.requests.find((request) => request.request === "cal.com")!.launchMessage;
+    expect(launch.split("\n").slice(0, 2)).toEqual(["The user's request: cal.com", "Settings for this search:"]);
     expect(launch).toContain("- Sites to search: reddit.com, news.ycombinator.com, indiehackers.com, medium.com");
     expect(launch).toContain("- Maximum leads: 5");
     expect(launch).toContain("- Draft tone: short");
@@ -247,8 +252,8 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
       // A posts search is two requests at once: the discussion sites (up to 8 results) and the article sites (up to 4).
       const grouped = withQuery(query).sort((a, b) => (b.max_results as number) - (a.max_results as number));
       expect(grouped, query).toEqual([
-        expect.objectContaining({ include_domains: ["reddit.com", "news.ycombinator.com", "indiehackers.com"], max_results: 8, search_depth: "advanced", time_range: "year" }),
-        expect.objectContaining({ include_domains: ["medium.com"], max_results: 4, search_depth: "advanced", time_range: "year" }),
+        expect.objectContaining({ include_domains: ["reddit.com", "news.ycombinator.com", "indiehackers.com"], max_results: 8, search_depth: "advanced", time_range: "year", include_published_date: true }),
+        expect.objectContaining({ include_domains: ["medium.com"], max_results: 4, search_depth: "advanced", time_range: "year", include_published_date: true }),
       ]);
     }
     const web = withQuery(queries[2]!);
@@ -305,7 +310,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     environment.tavily.setBehavior(answerFromCorpus);
     const held = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: queries[0]!, scope: "posts" })), () => closing]));
-    const { searchId: removed } = await environment.command("startSearch", { target: "key removed" });
+    const { searchId: removed } = await environment.command("startSearch", { request: "key removed" });
     await waitFor("the profile", async () => (await environment.detail(removed)).profile);
     await environment.configure([{ key: "tavilyApiKey", action: "CLEAR" }]);
     held.release();
@@ -444,7 +449,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
       /* 32 */ refusedWith(callTool("submit_drafts", { drafts: [draftFor(first.url), draftFor(first.url)] }), `Duplicate draft for leadUrl: ${first.url}`),
       /* 33 */ refusedWith(callTool("submit_drafts", { drafts: [] }), "Write exactly 1 drafts, one for each of the best leads scoring 5 or more."),
       /* 34 */ accepted(callTool("submit_drafts", { drafts: [draftFor(first.url)] }), /1 drafts saved/),
-      /* 35 after done */ refusedWith(callTool("submit_leads", { queriesRun: ["late"], leads: [] }), "This search is no longer running."),
+      /* 35 after done (no chat work open) */ refusedWith(callTool("submit_leads", { queriesRun: ["late"], leads: [] }), "The work on this search has stopped."),
     ];
     environment.model.setScript(playSteps([...plan.map((entry) => () => entry.reply), () => closing]));
     const { searchId, final } = await runSearch(environment, "refusals");
@@ -489,7 +494,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     const modelBefore = environment.model.requests.length;
     const tavilyBefore = environment.tavily.calls.length;
     for (const target of ["cal.com", "a product name"]) {
-      const reply = await environment.node.command(environment.applicationId, "startSearch", { target });
+      const reply = await environment.node.command(environment.applicationId, "startSearch", { request: target });
       expect(reply.status).toBeGreaterThanOrEqual(400);
       expect(JSON.stringify(reply.body)).toContain(KEY_FIRST);
     }
@@ -550,7 +555,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
       heldBy(held, callTool("search_tavily", { query: queries[0]!, scope: "posts" })),
       () => closing,
     ]));
-    const { searchId } = await environment.command("startSearch", { target: "stop me" });
+    const { searchId } = await environment.command("startSearch", { request: "stop me" });
     await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
     expect((await environment.detail(searchId)).stage).toBe("finding_posts");
     await environment.command("stopSearch", { searchId });
@@ -574,17 +579,17 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     environment.tavily.setBehavior(answerFromCorpus);
     await setSettings({ disclosureName: "Ryan", draftTone: "professional", platforms: ["reddit"], maxLeads: 3 });
     const held = gate();
-    environment.model.setScript(byTarget({
+    environment.model.setScript(byRequest({
       "first target": playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, { kind: "text", text: "stop" }), () => closing]),
     }, completeTavilyRun()));
-    const { searchId } = await environment.command("startSearch", { target: "first target" });
+    const { searchId } = await environment.command("startSearch", { request: "first target" });
     await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
     await setSettings({ disclosureName: "Someone Else", draftTone: "short", platforms: ["medium"], maxLeads: 9 });
     expect(await environment.query("getSettings")).toMatchObject({ disclosureName: "Someone Else", draftTone: "short", platforms: ["medium"], maxLeads: 9 });
     expect((await environment.detail(searchId)).settings).toEqual({ draftTone: "professional", disclosureName: "Ryan", platforms: ["reddit"], maxLeads: 3 });
     held.release();
     await waitFor("the first search to end", async () => (await environment.detail(searchId)).status !== "running");
-    const second = await environment.command("startSearch", { target: "second target" });
+    const second = await environment.command("startSearch", { request: "second target" });
     expect((await environment.detail(second.searchId)).settings).toMatchObject({ draftTone: "short", disclosureName: "Someone Else", platforms: ["medium"], maxLeads: 9 });
     expect(environment.model.requests.at(-1)!.launchMessage).toContain("- Sites to search: medium.com");
     await waitFor("the second search to end", async () => (await environment.detail(second.searchId)).status !== "running");
@@ -594,7 +599,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
 
   it("API-20: draft decisions are saved, and a restart of AutoByteus with a search running fails that search and keeps the rest", async () => {
     await freshSettings();
-    environment.model.setScript(byTarget({ "finished before restart": completeTavilyRun() }));
+    environment.model.setScript(byRequest({ "finished before restart": completeTavilyRun() }));
     const done = await runSearch(environment, "finished before restart");
     expect(done.final.status).toBe("done");
     const [one, two, three] = done.final.leads.map((lead: Json) => lead.draft.draftId as string);
@@ -617,11 +622,11 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     for (const how of ["graceful", "kill"] as const) {
       const held = gate();
       const target = `running during a ${how} restart`;
-      environment.model.setScript(byTarget({
+      environment.model.setScript(byRequest({
         "finished before restart": completeTavilyRun(),
         [target]: playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: queries[0]!, scope: "posts" })), () => closing]),
       }));
-      const { searchId } = await environment.command("startSearch", { target });
+      const { searchId } = await environment.command("startSearch", { request: target });
       interruptedIds.push(searchId);
       await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
       expect((await environment.detail(searchId)).status).toBe("running");
@@ -672,7 +677,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
       () => closing,
     ]));
     const started = Date.now();
-    const { searchId } = await environment.command("startSearch", { target: "a slow search" });
+    const { searchId } = await environment.command("startSearch", { request: "a slow search" });
     expect(Date.now() - started).toBeLessThan(10_000);
     const stages: string[] = [];
     let seenRunning = 0;
@@ -700,7 +705,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
       () => callTool("report_search_failure", { message: "Ending the search here." }),
       () => closing,
     ]));
-    const first = await environment.command("startSearch", { target: "a reader holds the file" });
+    const first = await environment.command("startSearch", { request: "a reader holds the file" });
     const reader = holdReader(environment.appDatabasePath(), 400);
     toolHeld.release();
     await reader.released;
@@ -715,7 +720,7 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
 
     const stopHeld = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(stopHeld, closing), () => closing]));
-    const second = await environment.command("startSearch", { target: "stop while a reader holds the file" });
+    const second = await environment.command("startSearch", { request: "stop while a reader holds the file" });
     await waitFor("the profile", async () => (await environment.detail(second.searchId)).profile);
     const stopReader = holdReader(environment.appDatabasePath(), 400);
     const stopReply = await environment.node.command(environment.applicationId, "stopSearch", { searchId: second.searchId });
@@ -769,6 +774,322 @@ describe.skipIf(!e2eEnabled)("Lead Radar in a real AutoByteus node", () => {
     expect(polls).toBeGreaterThan(200);
     expect(errors).toEqual([]);
     expect(outcomes).toEqual([1, 2, 3, 4, 5, 6].map((round) => `${round}: done `));
+  }, 600_000);
+
+  // ---- autobyteus-789: the user's sentence, dates, the agent's order and the chat ----------------------------------
+
+  /** A dated first search: the agent copies each result's `publishedDate` into the lead's `postedAt`, as its instructions say. */
+  const datedLaunch = (): Step[] => [
+    () => callTool("submit_profile", PROFILE),
+    () => callTool("search_tavily", { query: queries[0]!, scope: "posts" }),
+    (request) => {
+      const results = JSON.parse(lastToolText(request)) as Array<{ url: string; publishedDate: string | null }>;
+      const dateOf = (url: string): Record<string, string> => {
+        const date = results.find((result) => result.url === url)?.publishedDate;
+        return date ? { postedAt: date } : {};
+      };
+      return callTool("submit_leads", { queriesRun: [queries[0]!], leads: [
+        { ...leadOf(POSTS.redditAsk!, 9, "asking", "reddit", quoteOf(POSTS.redditAsk!, 5, 12)), ...dateOf(POSTS.redditAsk!.url) },
+        { ...leadOf(POSTS.redditPain!, 8, "complaining", "reddit"), ...dateOf(POSTS.redditPain!.url) },
+        { ...leadOf(POSTS.hnAsk!, 7, "asking", "hackernews"), ...dateOf(POSTS.hnAsk!.url) },
+      ] });
+    },
+    () => callTool("submit_drafts", { drafts: [POSTS.redditAsk!, POSTS.redditPain!, POSTS.hnAsk!].map((post, index) => draftFor(post.url, `Reply ${index + 1}. ${DISCLOSURE}`)) }),
+    () => ({ kind: "text", text: "I found 3 leads and wrote 3 drafts." }),
+  ];
+  const urlsOf = (detail: Json): string[] => detail.leads.map((lead: Json) => lead.url);
+  const draftOf = (detail: Json, url: string): Json => detail.leads.find((lead: Json) => lead.url === url).draft;
+  const kindsOf = (page: Json): string[] => page.entries.map((entry: Json) => entry.kind);
+  /** A finished dated search whose work has ended, with the chat turns given. */
+  const finishedSearch = async (request: string, turns: Record<string, Step[]> = {}): Promise<{ searchId: string; detail: Json }> => {
+    await freshSettings();
+    environment.model.setScript(byRequest({ [request]: searchThenChat(datedLaunch(), turns) }));
+    const { searchId, final } = await runSearch(environment, request);
+    expect(final.status, final.failureMessage).toBe("done");
+    return { searchId, detail: await waitWorkEnded(environment, searchId) };
+  };
+  const requestsAfter = (from: number): ModelRequest[] => environment.model.requests.slice(from);
+
+  it("API-789-01: the search box takes a sentence: it goes to the agent as the user's request, is kept with the search, and a web address in it is the product's site", async () => {
+    await freshSettings();
+    const sentence = "Find people for https://cal.com who run small agencies, not enterprises; pay attention to double booking";
+    environment.model.setScript(byRequest({ [sentence]: playSteps([
+      // A site search before any profile works: the website came from the sentence.
+      () => callTool("search_tavily", { query: "cal.com scheduling", scope: "site" }),
+      () => callTool("submit_profile", PROFILE),
+      () => callTool("report_search_failure", { message: "Ending the case here." }),
+      () => closing,
+    ]) }));
+    const { searchId, final } = await runSearch(environment, sentence);
+    const launch = environment.model.requests.find((request) => request.request === sentence)!.launchMessage;
+    expect(launch.split("\n")[0]).toBe(`The user's request: ${sentence}`);
+    expect(launch).toContain("Settings for this search:");
+    expect(final.request).toBe(sentence);
+    expect(((await environment.query("listSearches")) as Json[]).find((entry) => entry.searchId === searchId).request).toBe(sentence);
+    const texts = toolTexts(environment);
+    expect(texts[0], "the site search ran on the sentence's website").toMatch(/^\[/);
+    const site = environment.tavily.calls.filter((call) => call.path === "/search" && call.body.query === "cal.com scheduling");
+    expect(site.at(-1)!.body.include_domains).toEqual(["cal.com"]);
+    expect(final.failureKind).toBe("agent_reported");
+    await waitWorkEnded(environment, searchId);
+  }, 300_000);
+
+  it("API-789-02: each posts result reaches the agent with the date its source reports; the lead keeps the date the agent gives, or none", async () => {
+    const { searchId, detail } = await finishedSearch("dated posts");
+    const results = JSON.parse(toolTexts(environment)[1]!) as Array<{ url: string; publishedDate: string | null }>;
+    const dateOf = (url: string): string | null | undefined => results.find((result) => result.url === url)?.publishedDate;
+    expect(dateOf(POSTS.redditAsk!.url), "an ISO published_date").toBe(dayOf(POST_AGE_DAYS.redditAsk));
+    expect(dateOf(POSTS.redditPain!.url), "an RFC 1123 published_date").toBe(dayOf(POST_AGE_DAYS.redditPain));
+    expect(dateOf(POSTS.hnAsk!.url)).toBe(dayOf(POST_AGE_DAYS.hnAsk));
+    expect(dateOf(POSTS.hnArticle!.url), "no date from the source").toBeNull();
+    expect(detail.leads.map((lead: Json) => lead.postedAt)).toEqual([dayOf(POST_AGE_DAYS.redditAsk), dayOf(POST_AGE_DAYS.redditPain), dayOf(POST_AGE_DAYS.hnAsk)]);
+    // The posts requests asked Tavily for the dates.
+    const posts = environment.tavily.calls.filter((call) => call.path === "/search" && call.body.query === queries[0]);
+    for (const call of posts.slice(-2)) expect(call.body).toMatchObject({ include_published_date: true, time_range: "year" });
+    // A lead the agent gives no date has none (the page shows "Date unknown").
+    await freshSettings();
+    environment.model.setScript(byRequest({ undated: playSteps([
+      () => callTool("submit_profile", PROFILE),
+      () => callTool("search_tavily", { query: queries[0]!, scope: "posts" }),
+      () => callTool("submit_leads", { queriesRun: [queries[0]!], leads: [leadOf(POSTS.hnArticle!, 4, "article", "hackernews")] }),
+      () => callTool("submit_drafts", { drafts: [] }),
+      () => closing,
+    ]) }));
+    const undated = await runSearch(environment, "undated");
+    expect(undated.final.leads.map((lead: Json) => lead.postedAt)).toEqual([null]);
+    // A postedAt that is not YYYY-MM-DD is refused by the tool's schema.
+    await waitWorkEnded(environment, undated.searchId);
+    await waitWorkEnded(environment, searchId);
+  }, 300_000);
+
+  it("API-789-03: a finished search's run ends idle; its conversation reads back; a question in the chat reopens the same run with its memory, is answered, and changes nothing else", async () => {
+    const answer = "The Reddit post about double booking is the best lead: the person asks for exactly this.";
+    const { searchId, detail } = await finishedSearch("ask a question", { "Which lead is best": [() => ({ kind: "text", text: answer })] });
+    expect(detail).toMatchObject({ status: "done", failureKind: null, working: false });
+    const before = bindingOf(environment, searchId);
+    expect(before.status).toBe("TERMINATED");
+    expect(runEventsOf(environment, searchId).filter((event) => event.family === "RUN_TERMINATED").map((event) => event.reason)).toEqual(["idle_shutdown"]);
+
+    const first = await conversationOf(environment, searchId);
+    expect(first).toMatchObject({ ended: true, working: false, earlier: null });
+    expect(kindsOf(first)[0]).toBe("USER_MESSAGE");
+    expect(first.entries[0].text).toMatch(/^The user's request: ask a question\nSettings for this search:/);
+    const calls = first.entries.filter((entry: Json) => entry.kind === "TOOL_CALL");
+    expect(calls.map((entry: Json) => entry.toolName), "tool names as the app declared them").toEqual(["submit_profile", "search_tavily", "submit_leads", "submit_drafts"]);
+    expect(calls.every((entry: Json) => entry.outcome === "SUCCEEDED" && entry.error === null)).toBe(true);
+    expect(calls[1].arguments).toEqual({ query: queries[0], scope: "posts" });
+    expect(first.entries.at(-1)).toMatchObject({ kind: "AGENT_TEXT", text: "I found 3 leads and wrote 3 drafts." });
+
+    const from = environment.model.requests.length;
+    expect(await sendChat(environment, searchId, "Which lead is best, and why?")).toEqual({ accepted: true });
+    const after = await waitWorkEnded(environment, searchId);
+    const turn = requestsAfter(from);
+    expect(turn.length).toBe(1);
+    expect(turn[0]!.lastUserMessage).toBe("Which lead is best, and why?");
+    expect(turn[0]!.launchMessage, "the reopened run remembers the search").toMatch(/^The user's request: ask a question/);
+    expect(turn[0]!.toolResults.length, "the earlier tool results are in its memory").toBe(4);
+    expect(bindingOf(environment, searchId).agent_run_id, "the same run").toBe(before.agent_run_id);
+    // Nothing else changed: the leads, drafts and status are as they were; the work ended again by an idle shutdown.
+    expect(after.leads).toEqual(detail.leads);
+    expect(after).toMatchObject({ status: "done", failureKind: null, working: false });
+    expect(runEventsOf(environment, searchId).filter((event) => event.family === "RUN_TERMINATED").map((event) => event.reason)).toEqual(["idle_shutdown", "idle_shutdown"]);
+    const second = await conversationOf(environment, searchId);
+    expect(second.entries.slice(-2).map((entry: Json) => [entry.kind, entry.text])).toEqual([["USER_MESSAGE", "Which lead is best, and why?"], ["AGENT_TEXT", answer]]);
+    // An empty message is refused and opens no work.
+    expect((await environment.node.command(environment.applicationId, "sendChatMessage", { searchId, text: "   " })).status).toBeGreaterThanOrEqual(400);
+    expect((await environment.detail(searchId)).working).toBe(false);
+  }, 300_000);
+
+  it("API-789-04: \"find 2 more\" adds new posts after the others (a duplicate is refused), re-ranks, drafts the new ones, and keeps the user's edits and decisions; a Tavily refusal in the chat changes nothing", async () => {
+    const turns: Record<string, Step[]> = {
+      "find 2 more": [
+        () => callTool("search_tavily", { query: "booking links that see my calendar", scope: "posts", timeRange: "month" }),
+        () => callTool("submit_leads", { queriesRun: ["booking links that see my calendar"], leads: [leadOf(POSTS.redditAsk!, 9, "asking", "reddit")] }),
+        () => callTool("submit_leads", { queriesRun: ["booking links that see my calendar"], leads: [leadOf(POSTS.xPost!, 6, "complaining", "x"), leadOf(POSTS.hnArticle!, 4, "article", "hackernews")] }),
+        () => callTool("rank_leads", { leadUrls: [POSTS.xPost!.url, POSTS.redditAsk!.url, POSTS.redditPain!.url, POSTS.hnAsk!.url, POSTS.hnArticle!.url] }),
+        () => callTool("submit_drafts", { drafts: [draftFor(POSTS.redditAsk!.url)] }),
+        () => callTool("submit_drafts", { drafts: [draftFor(POSTS.xPost!.url, `New reply. ${DISCLOSURE}`)] }),
+        () => ({ kind: "text", text: "I added 2 leads and a draft." }),
+      ],
+      "more again": [
+        () => callTool("search_tavily", { query: "another query", scope: "posts" }),
+        (request) => ({ kind: "text", text: `I could not search: ${lastToolText(request)}` }),
+      ],
+    };
+    const { searchId, detail } = await finishedSearch("find more", turns);
+    const approved = draftOf(detail, POSTS.redditAsk!.url).draftId as string;
+    const edited = draftOf(detail, POSTS.redditPain!.url).draftId as string;
+    await environment.command("setDraftDecision", { draftId: approved, decision: "approved" });
+    await environment.command("saveDraftEdit", { draftId: edited, text: `My own words. ${DISCLOSURE}` });
+    const kept = await environment.detail(searchId);
+
+    const tavilyFrom = environment.tavily.calls.length;
+    await sendChat(environment, searchId, "Please find 2 more from the last month");
+    const after = await waitWorkEnded(environment, searchId);
+    const texts = environment.model.requests.at(-1)!.turnToolResults.map((raw) => {
+      try { return ((JSON.parse(raw) as { content: Array<{ text: string }> }).content ?? []).map((part) => part.text).join(""); } catch { return raw; }
+    });
+    expect(texts[1]).toBe(`Already in this search: ${POSTS.redditAsk!.url}. Send only new posts.`);
+    expect(texts[2]).toBe("2 leads added after the others (1 score 5 or more). To change the order, call rank_leads.");
+    expect(texts[3]).toBe("5 leads put in your order.");
+    expect(texts[4]).toBe(`This lead already has a draft: ${POSTS.redditAsk!.url}. To change it, call rewrite_drafts.`);
+    expect(texts[5]).toBe("1 draft added.");
+    const searched = environment.tavily.calls.slice(tavilyFrom).filter((call) => call.path === "/search");
+    expect(searched.length).toBeGreaterThan(0);
+    for (const call of searched) expect(call.body).toMatchObject({ time_range: "month", include_published_date: true });
+    expect(urlsOf(after)).toEqual([POSTS.xPost!.url, POSTS.redditAsk!.url, POSTS.redditPain!.url, POSTS.hnAsk!.url, POSTS.hnArticle!.url]);
+    expect(draftOf(after, POSTS.xPost!.url)).toMatchObject({ decision: "pending", text: `New reply. ${DISCLOSURE}` });
+    expect(draftOf(after, POSTS.redditAsk!.url)).toEqual(draftOf(kept, POSTS.redditAsk!.url));
+    expect(draftOf(after, POSTS.redditPain!.url)).toEqual(draftOf(kept, POSTS.redditPain!.url));
+    expect(after).toMatchObject({ status: "done", failureKind: null, working: false });
+    expect(((await environment.query("listSearches")) as Json[]).find((entry) => entry.searchId === searchId).leadCount).toBe(5);
+
+    // Tavily refuses the key during chat work: the agent is told the search stopped, says so, and nothing changes.
+    environment.tavily.setBehavior(() => ({ status: 401, body: {} }));
+    await sendChat(environment, searchId, "Find more again please");
+    const refused = await waitWorkEnded(environment, searchId);
+    environment.tavily.setBehavior(answerFromCorpus);
+    expect(lastToolText(environment.model.requests.at(-1)!)).toBe("The search has stopped: Tavily refused your API key. Replace it in Lead Radar's settings.");
+    expect(refused.leads).toEqual(after.leads);
+    expect(refused).toMatchObject({ status: "done", failureKind: null, working: false });
+    const page = await conversationOf(environment, searchId);
+    expect(page.entries.at(-1).text).toContain("Tavily refused your API key");
+  }, 300_000);
+
+  it("API-789-05: a draft rewritten at the user's request replaces its text and waits for a decision again; others stay; the rewrite keeps the disclosure rule", async () => {
+    const shorter = `Short reply. ${DISCLOSURE}`;
+    const { searchId, detail } = await finishedSearch("rewrite a draft", {
+      "shorter": [
+        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.hnArticle!.url, text: shorter }] }),
+        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.redditAsk!.url, text: "Short reply with no line." }] }),
+        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.redditAsk!.url, text: shorter }] }),
+        () => ({ kind: "text", text: "Done: the first draft is shorter." }),
+      ],
+    });
+    const first = draftOf(detail, POSTS.redditAsk!.url).draftId as string;
+    const other = draftOf(detail, POSTS.hnAsk!.url).draftId as string;
+    await environment.command("saveDraftEdit", { draftId: first, text: `My edit. ${DISCLOSURE}` });
+    await environment.command("setDraftDecision", { draftId: first, decision: "approved" });
+    await environment.command("setDraftDecision", { draftId: other, decision: "rejected" });
+    const kept = await environment.detail(searchId);
+    await sendChat(environment, searchId, "Make the first draft shorter");
+    const after = await waitWorkEnded(environment, searchId);
+    const texts = environment.model.requests.at(-1)!.turnToolResults.map((raw) => {
+      try { return ((JSON.parse(raw) as { content: Array<{ text: string }> }).content ?? []).map((part) => part.text).join(""); } catch { return raw; }
+    });
+    expect(texts[0]).toMatch(/^Unknown leadUrl|^This lead has no draft/);
+    expect(texts[1]).toBe("Each draft needs a disclosure line containing the word 'disclosure'.");
+    expect(texts[2]).toBe("1 draft rewritten; each waits for the user's decision again.");
+    expect(draftOf(after, POSTS.redditAsk!.url)).toMatchObject({ draftId: first, text: shorter, editedText: null, decision: "pending", decidedAt: null });
+    expect(draftOf(after, POSTS.hnAsk!.url)).toEqual(draftOf(kept, POSTS.hnAsk!.url));
+    expect(draftOf(after, POSTS.redditPain!.url)).toEqual(draftOf(kept, POSTS.redditPain!.url));
+    expect(urlsOf(after)).toEqual(urlsOf(kept));
+  }, 300_000);
+
+  it("API-789-06: asking for another order re-ranks every lead exactly once (a missing or unknown lead is refused); the list follows the agent's order", async () => {
+    const order = [POSTS.hnAsk!.url, POSTS.redditPain!.url, POSTS.redditAsk!.url];
+    const { searchId, detail } = await finishedSearch("another order", {
+      "oldest first": [
+        () => callTool("rank_leads", { leadUrls: order.slice(0, 2) }),
+        () => callTool("rank_leads", { leadUrls: [...order, "https://example.org/not-a-lead"] }),
+        () => callTool("rank_leads", { leadUrls: [order[0], order[0], order[1]] }),
+        () => callTool("rank_leads", { leadUrls: order }),
+        () => ({ kind: "text", text: "Now oldest first." }),
+      ],
+    });
+    expect(urlsOf(detail)).toEqual([POSTS.redditAsk!.url, POSTS.redditPain!.url, POSTS.hnAsk!.url]);
+    await sendChat(environment, searchId, "Show them oldest first");
+    const after = await waitWorkEnded(environment, searchId);
+    const texts = environment.model.requests.at(-1)!.turnToolResults.map((raw) => {
+      try { return ((JSON.parse(raw) as { content: Array<{ text: string }> }).content ?? []).map((part) => part.text).join(""); } catch { return raw; }
+    });
+    expect(texts[0]).toBe(`Every lead exactly once; missing: ${POSTS.redditAsk!.url}.`);
+    expect(texts[1]).toBe("Not a lead of this search: https://example.org/not-a-lead.");
+    expect(texts[2]).toBe(`Every lead exactly once; twice: ${order[0]}.`);
+    expect(texts[3]).toBe("3 leads put in your order.");
+    expect(urlsOf(after)).toEqual(order);
+    expect(after.leads.map((lead: Json) => lead.draft?.draftId)).toEqual(order.map((url) => draftOf(detail, url).draftId));
+  }, 300_000);
+
+  it("API-789-07: a message sent while the first search works is taken by the same run, the search still ends done, and the agent answers it", async () => {
+    await freshSettings();
+    const held = gate();
+    const launch = datedLaunch();
+    launch[1] = heldBy(held, callTool("search_tavily", { query: queries[0]!, scope: "posts" }));
+    // The message reaches the model inside the search's own turn (or as the next turn): the agent goes on with the
+    // search and, once its results are in, answers it.
+    environment.model.setScript(byRequest({ "message during work": (request) =>
+      request.toolResults.length >= 4 && request.lastUserMessage.includes("agencies")
+        ? { kind: "text", text: "Noted: agencies first." }
+        : playSteps(launch)(request) }));
+    const { searchId } = await environment.command("startSearch", { request: "message during work" });
+    await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
+    const runBefore = bindingOf(environment, searchId).agent_run_id;
+    expect(await sendChat(environment, searchId, "Pay attention to agencies, please")).toEqual({ accepted: true });
+    expect(await environment.detail(searchId)).toMatchObject({ status: "running", working: true });
+    held.release();
+    const final = await waitWorkEnded(environment, searchId);
+    expect(final).toMatchObject({ status: "done", failureKind: null, working: false });
+    expect(final.leads).toHaveLength(3);
+    const saw = environment.model.requests.filter((request) => request.request === "message during work" && request.lastUserMessage === "Pay attention to agencies, please");
+    expect(saw.length, "the agent was given the message").toBeGreaterThan(0);
+    expect(bindingOf(environment, searchId).agent_run_id, "in the same run").toBe(runBefore);
+    expect(runEventsOf(environment, searchId).filter((event) => event.family === "RUN_TERMINATED").map((event) => event.reason)).toEqual(["idle_shutdown"]);
+    const page = await conversationOf(environment, searchId);
+    expect(page.entries.filter((entry: Json) => entry.kind === "USER_MESSAGE").map((entry: Json) => entry.text).at(-1)).toBe("Pay attention to agencies, please");
+    expect(page.entries.at(-1)).toMatchObject({ kind: "AGENT_TEXT", text: "Noted: agencies first." });
+  }, 300_000);
+
+  it("API-789-08: Stop during chat work ends that work at once and keeps every result; a late tool call changes nothing; the next message reopens and works", async () => {
+    const held = gate();
+    const { searchId, detail } = await finishedSearch("stop chat work", {
+      "find more": [heldBy(held, callTool("search_tavily", { query: "late query", scope: "posts" })), () => ({ kind: "text", text: "late" })],
+      "what did you": [() => ({ kind: "text", text: "I had found 3 leads; you stopped the new search." })],
+    });
+    await sendChat(environment, searchId, "Please find more");
+    await waitFor("the chat turn to reach the model", () => environment.model.requests.some((request) => request.lastUserMessage === "Please find more"));
+    expect((await environment.detail(searchId)).working).toBe(true);
+    await environment.command("stopSearch", { searchId });
+    const stopped = await environment.detail(searchId);
+    expect(stopped).toMatchObject({ status: "done", failureKind: null, working: false });
+    expect(stopped.leads).toEqual(detail.leads);
+    const binding = await waitRunFreed(environment, searchId);
+    expect(binding.status).toBe("TERMINATED");
+    expect(runEventsOf(environment, searchId).filter((event) => event.family === "RUN_TERMINATED").at(-1)!.reason).not.toBe("idle_shutdown");
+    const tavilyBefore = environment.tavily.calls.length;
+    held.release();
+    await sleep(3_000);
+    expect(environment.tavily.calls.length, "the late search_tavily call reached Tavily's stand-in").toBe(tavilyBefore);
+    expect((await environment.detail(searchId)).leads).toEqual(detail.leads);
+
+    await sendChat(environment, searchId, "So what did you find?");
+    const after = await waitWorkEnded(environment, searchId);
+    expect((await conversationOf(environment, searchId)).entries.at(-1)).toMatchObject({ kind: "AGENT_TEXT", text: "I had found 3 leads; you stopped the new search." });
+    expect(after).toMatchObject({ status: "done", failureKind: null, working: false });
+  }, 300_000);
+
+  it("API-789-09: after AutoByteus restarts, the conversation reads back and a new message continues it with its context", async () => {
+    const { searchId } = await finishedSearch("come back later", {
+      "first question": [() => ({ kind: "text", text: "First answer." })],
+      "second question": [() => ({ kind: "text", text: "Second answer, after the restart." })],
+    });
+    await sendChat(environment, searchId, "My first question");
+    await waitWorkEnded(environment, searchId);
+    for (const how of ["graceful", "kill"] as const) {
+      await environment.restartNode(how);
+      const page = await conversationOf(environment, searchId);
+      expect(page.ended, how).toBe(true);
+      expect(page.entries.filter((entry: Json) => entry.kind === "USER_MESSAGE").map((entry: Json) => entry.text).slice(1, 2)).toEqual(["My first question"]);
+      expect(page.entries.some((entry: Json) => entry.kind === "AGENT_TEXT" && entry.text === "First answer.")).toBe(true);
+    }
+    const from = environment.model.requests.length;
+    await sendChat(environment, searchId, "My second question");
+    await waitWorkEnded(environment, searchId);
+    const turn = requestsAfter(from)[0]!;
+    expect(turn.lastUserMessage).toBe("My second question");
+    expect(turn.body, "the restored run remembers the earlier chat").toContain("My first question");
+    expect(turn.body).toContain("First answer.");
+    expect((await conversationOf(environment, searchId)).entries.at(-1)).toMatchObject({ kind: "AGENT_TEXT", text: "Second answer, after the restart." });
   }, 600_000);
 
   it("API-13: the Tavily key is in no file, response, log, model request or package the run produced, and only Tavily got it", async () => {

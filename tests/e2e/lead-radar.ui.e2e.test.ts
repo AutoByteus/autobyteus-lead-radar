@@ -14,6 +14,7 @@
  *   UI-80-01 Delete in the search detail: the question, Cancel, "Deleting…", the next search, a running search (autobyteus-80 UC-001)
  *   UI-80-02 a search's run in Studio's run view: live, read-only, its end without reopening and after a reload, the Runs
  *            list dot; Agent activity re-reads when the search is deleted (autobyteus-80 AC-007, AC-009, DS-006)
+ *   UI-789-01 the sentence search, post ages and the chat panel: reply, new leads and notes, Show, re-rank, rewrite, Stop, reload (autobyteus-789)
  *   API-36 what the browser saw never holds the key (AC-003)
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
@@ -24,9 +25,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POSTS, quoteOf } from "./support/corpus.js";
+import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "./support/corpus.js";
 import {
-  PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, sleep, startEnvironment, waitFor,
+  PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, searchThenChat, sleep, startEnvironment, waitFor, waitWorkEnded,
   type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
@@ -64,21 +65,27 @@ const enterApplication = async (): Promise<void> => {
   // Studio's button reads "Enter" and an entered application shows in its full mode (since autobyteus-732).
   await page.getByRole("button", { name: "Enter", exact: true }).click();
   await page.waitForSelector(testId("application-full-mode"), { timeout: 120_000 });
-  await app().locator("#target").waitFor({ timeout: 120_000 });
+  await app().locator("#request").waitFor({ timeout: 120_000 });
+};
+/** After a reload Studio shows the entered application again, or its page with Enter: either way the app is entered. */
+const reenterAfterReload = async (): Promise<void> => {
+  await page.waitForSelector(`${testId("application-full-mode")}, ${testId("application-page-enter")}`, { timeout: 120_000 });
+  if (!(await page.locator(testId("application-full-mode")).count())) await enterApplication();
+  await app().locator("#request").waitFor({ timeout: 120_000 });
 };
 const openSetup = async (): Promise<void> => {
   await page.goto(applicationUrl(), { waitUntil: "domcontentloaded", timeout: 120_000 });
   await page.waitForSelector(testId("application-configuration-section"), { timeout: 120_000 });
 };
-const startFromPage = async (target: string): Promise<void> => {
-  await app().locator("#target").fill(target);
+const startFromPage = async (request: string): Promise<void> => {
+  await app().locator("#request").fill(request);
   await app().locator("#start-button").click();
 };
-/** Waits (through the application's own query, not the page) until `count` searches of this target have ended with this status. */
-const waitForEnded = async (target: string, status: string, count: number): Promise<void> => {
-  await waitFor(`${count} search(es) for "${target}" ended ${status}`, async () => {
+/** Waits (through the application's own query, not the page) until `count` searches of this request have ended with this status. */
+const waitForEnded = async (request: string, status: string, count: number): Promise<void> => {
+  await waitFor(`${count} search(es) for "${request}" ended ${status}`, async () => {
     const searches = (await environment.query("listSearches")) as Json[];
-    return searches.filter((search) => search.target === target && search.status === status).length >= count;
+    return searches.filter((search) => search.request === request && search.status === status).length >= count;
   });
 };
 const text = async (locator: Json): Promise<string> => ((await locator.innerText()) as string).replace(/\s+/g, " ").trim();
@@ -86,7 +93,8 @@ const text = async (locator: Json): Promise<string> => ((await locator.innerText
 const ensureEntered = async (): Promise<void> => {
   environment.tavily.setBehavior(answerFromCorpus);
   await environment.configure([{ key: "tavilyApiKey", action: "SET_SECRET", secret: key }]);
-  if (await app().locator("#target").isVisible().catch(() => false)) return;
+  // Entered and in view: the application's own page, not a Studio view opened beside it (a run view keeps the app mounted).
+  if (new URL(page.url()).pathname.startsWith(new URL(applicationUrl()).pathname) && await app().locator("#request").isVisible().catch(() => false)) return;
   await openSetup();
   try {
     await waitFor("Enter to open", async () => page.getByRole("button", { name: "Enter", exact: true }).isEnabled().catch(() => false), 60_000);
@@ -98,9 +106,9 @@ const ensureEntered = async (): Promise<void> => {
   await enterApplication();
 };
 /** A search's place in Lead Radar's list (the page lists them in the same order) and its record. */
-const searchOf = async (target: string): Promise<{ index: number; search: Json } | undefined> => {
+const searchOf = async (request: string): Promise<{ index: number; search: Json } | undefined> => {
   const searches = (await environment.query("listSearches")) as Json[];
-  const index = searches.findIndex((search) => search.target === target);
+  const index = searches.findIndex((search) => search.request === request);
   return index < 0 ? undefined : { index, search: searches[index] };
 };
 const listed = async (searchId: string): Promise<boolean> => ((await environment.query("listSearches")) as Json[]).some((search) => search.searchId === searchId);
@@ -129,7 +137,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
   beforeAll(async () => {
     const port = await reserveLoopbackPort();
     environment = await startEnvironment({ allowedOrigin: `http://127.0.0.1:${port}` });
-    web = await startStudioWeb(webDir!, port, environment.node.baseUrl);
+    web = await startStudioWeb(webDir!, port, environment.node.baseUrl, environment.node.credential);
     const launched = loadBrowser(webDir!);
     browser = await launched.chromium.launch({ headless: true, executablePath: launched.executablePath, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
     context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, locale: "en-US", timezoneId: "UTC" });
@@ -171,7 +179,8 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await shot("API-33-01-first-visit.png");
 
     // The slot and the settings, in the declared order.
-    expect(await page.locator(testId("application-launch-setup-slot-header")).count()).toBe(1);
+    // Studio's setup page since autobyteus-732: one card per slot, the secret a password field ("Not set" / "Saved").
+    expect(await page.locator(testId("application-launch-setup-slot")).count()).toBe(1);
     const keys = await page.$$eval('[data-testid^="application-configuration-field-"]', (nodes: Element[]) =>
       nodes.map((node) => (node.getAttribute("data-testid") ?? "").replace("application-configuration-field-", "")));
     expect(keys).toEqual(["disclosureName", "draftTone", "platforms", "maxLeads", "tavilyApiKey"]);
@@ -180,8 +189,9 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await page.inputValue("#application-configuration-draftTone")).toBe("friendly");
     for (const label of PLATFORM_LABELS) expect(await page.getByLabel(label, { exact: true }).isChecked(), label).toBe(true);
     expect(await page.inputValue("#application-configuration-maxLeads")).toBe("20");
-    expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Not set");
-    const enter = page.getByRole("button", { name: "Enter application" });
+    const secretInput = page.locator(testId("application-configuration-secret-input-tavilyApiKey"));
+    expect(await secretInput.getAttribute("placeholder")).toBe("Not set");
+    const enter = page.locator(testId("application-page-enter"));
     expect(await enter.isDisabled(), "without the key Enter is off").toBe(true);
     // The page says why Enter is off: the platform's own readiness message names the key.
     await enter.scrollIntoViewIfNeeded();
@@ -206,15 +216,13 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await page.selectOption("#application-configuration-draftTone", "short");
     for (const label of ["Stack Overflow", "Quora", "X", "LinkedIn", "dev.to"]) await page.getByLabel(label, { exact: true }).uncheck();
     expect(await enter.isDisabled(), "unsaved edits block Enter").toBe(true);
-    await page.click(testId("application-configuration-secret-replace-tavilyApiKey"));
-    const secretInput = page.locator('input[type="password"]');
-    expect(await secretInput.count(), "one password input while the key is typed").toBe(1);
+    expect(await secretInput.getAttribute("type"), "the key is typed into a password field").toBe("password");
     await secretInput.fill(key);
     await shot("API-33-03-edited.png");
     await save.click();
-    await waitFor("the key to show as Set", async () => ((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent()) ?? "").trim() === "Set");
+    await waitFor("the key to show as saved", async () => (await secretInput.getAttribute("placeholder")) === "Saved. Type to change it.");
     await waitFor("Enter to open", async () => enter.isEnabled());
-    expect(await page.locator('input[type="password"]').count(), "the password field is gone after saving").toBe(0);
+    expect(await secretInput.inputValue(), "the password field is empty after saving").toBe("");
     expect(await page.content(), "the page does not hold the key after saving").not.toContain(key);
     await shot("API-33-04-saved.png");
 
@@ -236,7 +244,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await page.waitForSelector(testId("application-configuration-section"), { timeout: 120_000 });
     expect(await page.inputValue("#application-configuration-disclosureName")).toBe("Ryan");
     expect(await page.inputValue("#application-configuration-maxLeads")).toBe("5");
-    expect((await page.locator(testId("application-configuration-secret-state-tavilyApiKey")).textContent())?.trim()).toBe("Set");
+    expect(await page.locator(testId("application-configuration-secret-input-tavilyApiKey")).getAttribute("placeholder")).toBe("Saved. Type to change it.");
   }, 600_000);
 
   it("API-34: a search in the page shows its progress, then leads with their kind and quote label, a company and drafts that follow the settings; decisions are saved", async () => {
@@ -279,11 +287,13 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await shot("API-34-03-running-finding.png");
     finishGate.release();
     await app().locator(".pill-success", { hasText: "Done" }).first().waitFor({ timeout: 120_000 });
+    // The list's pill can turn Done a moment before the detail is read again: wait for the detail, then no progress card.
+    await app().locator("#detail .pill-success", { hasText: "Done" }).waitFor({ timeout: 60_000 });
     expect(await app().locator(".progress-head").count(), "no progress card once done").toBe(0);
     await shot("API-34-04-done.png");
 
     // The results: profile, leads best first with the kind and the quote label, the company, drafts.
-    expect(await text(app().locator(".detail-title"))).toBe("cal.com");
+    expect(await text(app().locator(".detail-title")), "the product's name, once the agent saved it").toBe("Cal.com");
     expect(await text(app().locator(".search-settings"))).toContain("Short drafts");
     expect(await app().locator("h2", { hasText: "Cal.com" }).count()).toBeGreaterThan(0);
     expect(await app().locator("article.lead").count()).toBe(4);
@@ -316,8 +326,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
 
     // Saved: after a reload of the whole page the states are the same.
     await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
-    await page.waitForSelector(testId("application-pre-entry-gate"), { timeout: 120_000 }).catch(() => undefined);
-    if (await page.getByRole("button", { name: "Enter application" }).count()) await enterApplication();
+    await reenterAfterReload();
     await app().locator("article.draft").first().waitFor({ timeout: 60_000 });
     const reloaded = app().locator("article.draft");
     expect(await reloaded.nth(0).locator(".pill-success", { hasText: "Approved" }).count()).toBe(1);
@@ -365,15 +374,16 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await app().locator("#start-button").isEnabled(), "the page stays usable").toBe(true);
     await shot("API-35-02-tavily-failure.png");
 
-    // Stop: the search ends as stopped, with its message.
+    // Stop: the search ends as stopped. Since 1.2.0 its pill says so (not an alert) and the chat can go on with it.
     const held = gate();
     environment.tavily.setBehavior(answerFromCorpus);
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
     await startFromPage("stop this one");
-    await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    await app().getByRole("button", { name: "Stop" }).click();
-    await app().locator(".alert").filter({ hasText: "The search was stopped" }).waitFor({ timeout: 60_000 });
-    expect(await text(app().locator(".alert"))).toContain("Start it again when you are ready.");
+    await app().locator(".progress-head").getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
+    await app().locator(".progress-head").getByRole("button", { name: "Stop" }).click();
+    await app().locator('#detail [data-testid="status-stopped"]').waitFor({ timeout: 60_000 });
+    expect(await text(app().locator(".nothing-found"))).toContain("Stopped before any leads were found. Ask the agent in the chat to go on.");
+    expect(await app().locator(".alert").filter({ hasText: "The search was stopped" }).count(), "no alert for a stop").toBe(0);
     held.release();
     await shot("API-35-03-stopped.png");
   }, 900_000);
@@ -400,7 +410,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // A search was not started by the click on a disabled button, and Lead Radar made no call to the model or to Tavily.
     const searchesBefore = ((await environment.query("listSearches")) as Json[]).length;
     const modelBefore = environment.model.requests.length;
-    await app().locator("#target").fill("a target while there is no key");
+    await app().locator("#request").fill("a request while there is no key");
     await app().locator("#start-button").click({ force: true, timeout: 2_000 }).catch(() => undefined);
     await sleep(1_000);
     expect(((await environment.query("listSearches")) as Json[]).length).toBe(searchesBefore);
@@ -440,16 +450,16 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     const doomedRun = await runIdOf(doomed.search.searchId);
     const countBefore = await app().locator(".history-item").count();
     await app().locator(".history-item").nth(doomed.index).click();
-    await waitFor("its detail", async () => (await text(app().locator("#detail .detail-title"))) === "ui delete this one");
+    await waitFor("its detail", async () => (await app().locator(".history-item").nth(doomed.index).getAttribute("class"))?.includes("selected") && (await text(app().locator("#detail .detail-title"))) === "Cal.com");
 
     // Cancel: nothing changes.
     const cancelled = answerNextQuestion(false);
     await deleteButton().click();
-    expect(await cancelled).toBe("Delete the search for ui delete this one? Its leads, drafts and the agent's run are deleted. This can't be undone.");
+    expect(await cancelled).toBe("Delete the search for Cal.com? Its leads, drafts and the agent's run are deleted. This can't be undone.");
     await sleep(1_000);
     expect(await listed(doomed.search.searchId), "kept after Cancel").toBe(true);
     expect(bindingOf(environment, doomed.search.searchId), "its run kept after Cancel").toBeDefined();
-    expect(await text(app().locator("#detail .detail-title"))).toBe("ui delete this one");
+    expect(await app().locator(".history-item").nth(doomed.index).getAttribute("class")).toContain("selected");
     expect(await app().locator(".history-item").count()).toBe(countBefore);
     await shot("UI-80-01-01-after-cancel.png");
 
@@ -475,7 +485,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(seen).toContain("Deleting…|disabled");
     // The first search in the list is shown and selected in place of the deleted one.
     const first = ((await environment.query("listSearches")) as Json[])[0];
-    await waitFor("the next search's detail", async () => (await text(app().locator("#detail .detail-title"))) === first.target);
+    await waitFor("the next search's detail", async () => (await text(app().locator("#detail .detail-title"))) === (first.productName ?? first.request));
     expect(await app().locator(".history-item").first().getAttribute("class")).toContain("selected");
     expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
     await shot("UI-80-01-02-after-delete.png");
@@ -485,19 +495,19 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held, callTool("search_tavily", { query: "q", scope: "posts" })), () => closing]));
     await startFromPage("ui delete while running");
     await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    const running = (await searchOf("ui delete while running"))!;
+    const running = await waitFor("the running search in the list", () => searchOf("ui delete while running"));
     await runIdOf(running.search.searchId);
-    await waitFor("its detail", async () => (await text(app().locator("#detail .detail-title"))) === "ui delete while running");
+    await waitFor("its detail", async () => (await app().locator(".history-item").nth(running.index).getAttribute("class"))?.includes("selected") && (await text(app().locator("#detail .detail-title"))) === "Cal.com");
     await shot("UI-80-01-03-running.png");
     const question = answerNextQuestion(true);
     await deleteButton().click();
-    expect(await question).toBe("Delete the search for ui delete while running? The search is stopped first. Its leads, drafts and the agent's run are deleted. This can't be undone.");
+    expect(await question).toBe("Delete the search for Cal.com? The search is stopped first. Its leads, drafts and the agent's run are deleted. This can't be undone.");
     await waitFor("the running search to be gone", async () => !(await listed(running.search.searchId)), 60_000);
     held.release();
     await sleep(2_000);
     expect(await listed(running.search.searchId), "not back after the model's late reply").toBe(false);
     expect(bindingOf(environment, running.search.searchId)).toBeUndefined();
-    expect(await text(app().locator("#detail .detail-title"))).not.toBe("ui delete while running");
+    expect(await app().locator(".history-item").count(), "the running search left the list").toBe(countBefore - 1);
     expect(await app().locator("#toast").isVisible(), "no error toast").toBe(false);
     await shot("UI-80-01-04-running-deleted.png");
   }, 600_000);
@@ -515,7 +525,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     ]));
     await startFromPage("ui run view");
     await app().getByRole("button", { name: "Stop" }).waitFor({ timeout: 60_000 });
-    const { search } = (await searchOf("ui run view"))!;
+    const { search } = await waitFor("the search in the list", () => searchOf("ui run view"));
     const runId = await runIdOf(search.searchId);
 
     // The entered application's controls open Agent activity, where the search's run is working.
@@ -589,7 +599,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
 
     // Back to the application from the notice; Agent activity open while the search is deleted re-reads without reopening.
     await page.locator(testId("application-owned-run-open-app")).click();
-    await app().locator("#target").waitFor({ timeout: 120_000 });
+    await app().locator("#request").waitFor({ timeout: 120_000 });
     const rowAgain = await openActivity();
     await rowAgain.waitFor({ timeout: 30_000 });
     // The request the application's page sends for its Delete button (the panel covers the page while it is open).
@@ -600,6 +610,150 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await page.locator(testId("application-activity-panel")).locator("h2 + button").click();
     await page.locator(testId("application-activity-panel")).waitFor({ state: "detached", timeout: 10_000 });
   }, 600_000);
+
+  it("UI-789-01: the sentence search, post ages, and the chat panel: the conversation, a reply, new leads and notes without a reload, Show, a live re-rank, a rewrite and Stop", async () => {
+    await ensureEntered();
+    await environment.configure([{ key: "platforms", action: "SET_VALUE", value: ["reddit", "hackernews", "indiehackers", "medium", "x"] }, { key: "maxLeads", action: "SET_VALUE", value: 10 }]);
+    const sentence = "cal.com: people who run small agencies and lose calls to double booking";
+    const dated = (post: Json, score: number, kind: string, platform: string, days: number | null): Json => ({
+      url: post.url, platform, title: post.title, quote: quoteOf(post, 0, 10), reason: `Reason ${score}`, score, kind, ...(days === null ? {} : { postedAt: dayOf(days) }),
+    });
+    const findHeld = gate();
+    const stopHeld = gate();
+    environment.model.setScript(searchThenChat([
+      () => callTool("submit_profile", PROFILE_WITH_SITE),
+      () => callTool("search_tavily", { query: "scheduling tool double booking", scope: "posts" }),
+      () => callTool("submit_leads", { queriesRun: ["scheduling tool double booking"], leads: [
+        dated(POSTS.redditAsk!, 9, "asking", "reddit", POST_AGE_DAYS.redditAsk),
+        dated(POSTS.redditPain!, 8, "complaining", "reddit", POST_AGE_DAYS.redditPain),
+        dated(POSTS.hnAsk!, 7, "asking", "hackernews", POST_AGE_DAYS.hnAsk),
+        dated(POSTS.hnArticle!, 4, "article", "hackernews", null),
+      ] }),
+      // The first drafts: one for each lead scoring 5 or more.
+      () => callTool("submit_drafts", { drafts: [POSTS.redditAsk!, POSTS.redditPain!, POSTS.hnAsk!].map((post, index) => ({ leadUrl: post.url, text: `Reply ${index + 1}. ${DISCLOSURE}` })) }),
+      () => ({ kind: "text", text: "I found 4 leads and wrote 3 drafts." }),
+    ], {
+      "Find 1 more": [
+        // Tavily holds this search's answer (below): the step runs while the panel shows it.
+        () => callTool("search_tavily", { query: "booking links agencies", scope: "posts", timeRange: "month" }),
+        () => callTool("submit_leads", { queriesRun: ["booking links agencies"], leads: [dated(POSTS.xPost!, 6, "complaining", "x", 3)] }),
+        () => callTool("submit_drafts", { drafts: [{ leadUrl: POSTS.xPost!.url, text: `Reply 3. ${DISCLOSURE}` }] }),
+        () => ({ kind: "text", text: "I added 1 lead from the last month and drafted a reply." }),
+      ],
+      "newest first": [
+        () => callTool("rank_leads", { leadUrls: [POSTS.xPost!.url, POSTS.redditAsk!.url, POSTS.redditPain!.url, POSTS.hnAsk!.url, POSTS.hnArticle!.url] }),
+        () => ({ kind: "text", text: "Now newest first; the undated one is last." }),
+      ],
+      "shorter": [
+        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.redditAsk!.url, text: `Short. ${DISCLOSURE}` }] }),
+        () => ({ kind: "text", text: "The first draft is shorter now." }),
+      ],
+      "keep looking": [heldBy(stopHeld, callTool("search_tavily", { query: "late", scope: "posts" })), () => ({ kind: "text", text: "late" })],
+    }));
+    const titles = async (): Promise<string[]> => app().locator("article.lead a.lead-title").allInnerTexts();
+    const panel = app().locator('[data-testid="agent-chat-panel"]');
+    const log = app().locator('[data-testid="agent-chat-log"]');
+    const sendInPanel = async (message: string): Promise<void> => {
+      await app().locator('[data-testid="agent-chat-input"]').fill(message);
+      await app().locator('[data-testid="agent-chat-send"]').click();
+    };
+
+    // A sentence of several words goes in the box; its count shows near the limit only.
+    await app().locator("#request").fill(sentence);
+    await app().locator("#start-button").click();
+    await waitForEnded(sentence, "done", 1);
+    const { search } = await waitFor("the search in the list", () => searchOf(sentence));
+    await waitWorkEnded(environment, search.searchId);
+    await waitFor("the leads", async () => (await app().locator("article.lead").count()) === 4);
+    // Ages: in words, an exact date in the tooltip, amber past six months; "Date unknown" for none.
+    const dates = app().locator('[data-testid="lead-date"]');
+    expect((await dates.allInnerTexts()).map((entry: string) => entry.trim())).toEqual(["12 days ago", "5 weeks ago", "7 months ago", "Date unknown"]);
+    expect(await dates.nth(0).getAttribute("title")).toMatch(/^Posted [A-Z][a-z]+ \d{1,2}, \d{4}$/);
+    expect(await dates.nth(2).getAttribute("class")).toContain("lead-date-old");
+    expect(await dates.nth(1).getAttribute("class")).not.toContain("lead-date-old");
+    await shot("UI-789-01-01-dated-leads.png");
+
+    // The chat: the launcher opens the panel with the search's conversation; the first message is only the user's sentence.
+    await app().locator('[data-testid="agent-chat-launcher"]').click();
+    await panel.waitFor({ state: "visible", timeout: 30_000 });
+    await log.locator(".abc-user").first().waitFor({ timeout: 30_000 });
+    expect(await text(log.locator(".abc-user .abc-bubble").first())).toBe(sentence);
+    expect(await text(log.locator(".abc-agent .abc-text").last())).toBe("I found 4 leads and wrote 3 drafts.");
+    expect(await text(log)).not.toContain("Settings for this search");
+    await shot("UI-789-01-02-chat-open.png");
+
+    // "Find 1 more": the steps show while it works, in Lead Radar's words; the new lead and its draft appear without a reload, with notes and Show.
+    environment.tavily.setBehavior(async (call, corpus) => {
+      if (call.body.query === "booking links agencies") await findHeld.promise;
+      return answerFromCorpus(call, corpus);
+    });
+    await sendInPanel("Find 1 more from the last month");
+    await app().locator('[data-testid="agent-chat-working"]').waitFor({ state: "visible", timeout: 60_000 });
+    await waitFor("the step in Lead Radar's words", async () => (await text(app().locator('[data-testid="agent-chat-working"]'))).includes("Searching posts for “booking links agencies” (last month)") || null, 60_000);
+    expect(await app().locator('#detail [data-testid="status-working"]').count(), "the search's pill says Working").toBe(1);
+    await shot("UI-789-01-03-working.png");
+    findHeld.release();
+    await waitFor("the new lead without a reload", async () => (await app().locator("article.lead").count()) === 5, 60_000);
+    await log.locator(".abc-note", { hasText: "1 new lead added" }).waitFor({ timeout: 60_000 });
+    await log.locator(".abc-note", { hasText: "1 reply draft added" }).waitFor({ timeout: 60_000 });
+    await log.locator(".abc-agent .abc-text", { hasText: "I added 1 lead from the last month and drafted a reply." }).waitFor({ timeout: 60_000 });
+    expect((await titles()).at(-1), "added after the others").toBe(POSTS.xPost!.title);
+    await log.locator(".abc-note", { hasText: "1 new lead added" }).getByRole("button", { name: "Show" }).click();
+    const added = app().locator("article.lead").last();
+    await waitFor("Show highlights the new lead", async () => ((await added.getAttribute("class")) ?? "").includes("flash") || null, 10_000);
+    await shot("UI-789-01-04-new-lead-shown.png");
+    await waitWorkEnded(environment, search.searchId);
+
+    // Another order, live.
+    await sendInPanel("Show the newest first");
+    await waitFor("the agent's order", async () => (await titles())[0] === POSTS.xPost!.title || null, 60_000);
+    expect(await titles()).toEqual([POSTS.xPost!, POSTS.redditAsk!, POSTS.redditPain!, POSTS.hnAsk!, POSTS.hnArticle!].map((post) => post.title));
+    await log.locator(".abc-note", { hasText: "Leads ranked again" }).waitFor({ timeout: 60_000 });
+    await shot("UI-789-01-05-reranked.png");
+    await waitWorkEnded(environment, search.searchId);
+
+    // A rewrite after an approval: the draft waits for a decision again, and the note says so.
+    const firstDraft = app().locator(`article.draft[data-draft-id]`, { hasText: "Reply 1." });
+    await firstDraft.getByRole("button", { name: "Approve" }).click();
+    await firstDraft.locator(".pill-success", { hasText: "Approved" }).waitFor();
+    await sendInPanel("Make the first draft shorter");
+    await log.locator(".abc-note", { hasText: "1 draft rewritten · waiting for your decision again" }).waitFor({ timeout: 60_000 });
+    const rewritten = app().locator("article.draft", { hasText: "Short." });
+    await rewritten.waitFor({ timeout: 30_000 });
+    expect(await rewritten.locator(".pill-success", { hasText: "Approved" }).count(), "no longer approved").toBe(0);
+    await shot("UI-789-01-06-rewritten.png");
+    await waitWorkEnded(environment, search.searchId);
+
+    // Stop from the panel during chat work: the work ends, everything found stays, the late call changes nothing.
+    const kept = await titles();
+    await sendInPanel("Please keep looking");
+    await app().locator('[data-testid="agent-chat-working"]').waitFor({ state: "visible", timeout: 60_000 });
+    await app().locator('[data-testid="agent-chat-send"][aria-label="Stop"]').click();
+    await log.locator(".abc-stopped").waitFor({ timeout: 60_000 });
+    expect(await text(log.locator(".abc-stopped").last())).toBe("Stopped. What the agent found so far is kept.");
+    await waitFor("the Working pill to go", async () => (await app().locator('[data-testid="status-working"]').count()) === 0 || null, 30_000);
+    const tavilyBefore = environment.tavily.calls.length;
+    stopHeld.release();
+    await sleep(2_000);
+    expect(environment.tavily.calls.length, "the late search reached nothing").toBe(tavilyBefore);
+    expect(await titles()).toEqual(kept);
+    expect((await environment.detail(search.searchId)).status).toBe("done");
+    await shot("UI-789-01-07-stopped.png");
+
+    // A reload: the conversation reads back from the node, the order and the ages stay.
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+    await reenterAfterReload();
+    await app().locator("article.lead").first().waitFor({ timeout: 60_000 });
+    const index = (await searchOf(sentence))!.index;
+    await app().locator(".history-item").nth(index).click();
+    await waitFor("the search's leads", async () => (await titles()).length === 5 || null, 60_000);
+    expect(await titles()).toEqual(kept);
+    await app().locator('[data-testid="agent-chat-launcher"]').click();
+    await log.locator(".abc-agent .abc-text", { hasText: "The first draft is shorter now." }).waitFor({ timeout: 60_000 });
+    expect(await log.locator(".abc-user").count()).toBe(5);
+    await shot("UI-789-01-08-after-reload.png");
+    await app().locator('[data-testid="agent-chat-close"]').click();
+  }, 900_000);
 
   it("API-36: nothing the browser saw or stored holds the key, and the page's browser errors are none", async () => {
     await sleep(500);

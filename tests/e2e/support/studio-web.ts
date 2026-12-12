@@ -21,12 +21,23 @@ export const reserveLoopbackPort = (): Promise<number> =>
 
 export type StudioWeb = { url: string; output: () => string; stop: () => Promise<void> };
 
-export const startStudioWeb = async (webDir: string, port: number, backendUrl: string): Promise<StudioWeb> => {
+/**
+ * Serves Studio's frontend as `pnpm dev` does for a node with a launch owner credential (AutoByteus TESTING.md, browser
+ * probes): the dev server's proxy adds the credential to every request it forwards, WebSocket upgrades included (a
+ * browser context's extra headers do not reach WebSocket upgrades), and the frontend uses its own address as the node's.
+ */
+export const startStudioWeb = async (webDir: string, port: number, backendUrl: string, ownerCredential: string): Promise<StudioWeb> => {
   const url = `http://127.0.0.1:${port}`;
   let output = "";
   const child: ChildProcess = spawn("corepack", ["pnpm", "dev", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: webDir,
-    env: { ...process.env, NODE_ENV: "development", BACKEND_NODE_BASE_URL: backendUrl },
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      BACKEND_NODE_BASE_URL: backendUrl,
+      AUTOBYTEUS_DEVELOPMENT_OWNER_CREDENTIAL: ownerCredential,
+      AUTOBYTEUS_DEVELOPMENT_FRONTEND_URL: url,
+    },
     detached: true,
     stdio: "pipe",
   });

@@ -19,7 +19,8 @@ export type TavilyCall = {
 export type TavilyReply = { status: number; body?: unknown; rawBody?: string; delayMs?: number };
 export type TavilyBehavior = (call: TavilyCall, corpus: CorpusPost[]) => TavilyReply | Promise<TavilyReply>;
 
-export type CorpusPost = { url: string; title: string; content: string };
+/** `publishedDate` is what Tavily's `published_date` holds for the post (its own text format), absent when the source gives none. */
+export type CorpusPost = { url: string; title: string; content: string; publishedDate?: string };
 
 export type TavilyStub = {
   url: string;
@@ -57,6 +58,7 @@ export const answerFromCorpus: TavilyBehavior = (call, corpus) => {
         content: post.content,
         score: Number((0.9 - position * 0.05).toFixed(2)),
         raw_content: null,
+        ...(call.body.include_published_date === true && post.publishedDate ? { published_date: post.publishedDate } : {}),
       })),
       response_time: 0.9,
       request_id: `stub-${call.index}`,

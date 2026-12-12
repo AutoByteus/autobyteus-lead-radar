@@ -258,8 +258,8 @@ export const PROFILE_WITH_SITE = { ...PROFILE, website: "https://cal.com" };
 export const terminal = (detail: Json): boolean => detail && detail.status !== "running";
 
 /** Starts a search and waits for it to leave `running`, recording each stage it passes through. */
-export const runSearch = async (environment: Environment, target: string, timeoutMs = 180_000): Promise<{ searchId: string; stages: string[]; final: Json }> => {
-  const { searchId } = await environment.command("startSearch", { target });
+export const runSearch = async (environment: Environment, request: string, timeoutMs = 180_000): Promise<{ searchId: string; stages: string[]; final: Json }> => {
+  const { searchId } = await environment.command("startSearch", { request });
   const stages: string[] = [];
   const final = await waitFor(`search ${searchId} to finish`, async () => {
     const detail = await environment.detail(searchId);
@@ -318,8 +318,59 @@ export const toolTexts = (environment: Environment): string[] =>
     }
   });
 
-/** Chooses a script by the target of the search, so two searches can run at once with different behavior. */
-export const byTarget = (scripts: Record<string, ModelScript>, fallback: ModelScript = () => ({ kind: "text", text: "No script for this target." })): ModelScript => (request) =>
-  (scripts[request.target ?? ""] ?? fallback)(request);
+/** Chooses a script by the request (the user's sentence) of the search, so two searches can run at once with different behavior. */
+export const byRequest = (scripts: Record<string, ModelScript>, fallback: ModelScript = () => ({ kind: "text", text: "No script for this request." })): ModelScript => (request) =>
+  (scripts[request.request ?? ""] ?? fallback)(request);
+
+// ---- The chat (autobyteus-789) ---------------------------------------------------------------------------------
+
+/** Plays one step per tool result of the current turn (after the last user message), then the last step again. */
+export const playTurn = (steps: Step[]): ModelScript => (request) => steps[Math.min(request.turnToolResults.length, steps.length - 1)]!(request);
+
+/**
+ * The first search follows `launch` (steps per tool result of the launch turn); each later turn (a chat message) follows
+ * the turn script whose key the message contains, else `fallback`.
+ */
+export const searchThenChat = (launch: Step[], turns: Record<string, Step[]>, fallback: Step[] = [() => ({ kind: "text", text: "No script for this message." })]): ModelScript =>
+  (request) => {
+    if (request.userMessageCount <= 1) return playSteps(launch)(request);
+    const key = Object.keys(turns).find((candidate) => request.lastUserMessage.includes(candidate));
+    return playTurn(key ? turns[key]! : fallback)(request);
+  };
+
+/** Sends a chat message to a search's agent through Lead Radar's own command (as the page does). */
+export const sendChat = (environment: Environment, searchId: string, text: string): Promise<Json> =>
+  environment.command("sendChatMessage", { searchId, text });
+
+/** Waits until a search's chat work has ended and its run is no longer attached (the idle shutdown, a stop or an end). */
+export const waitWorkEnded = async (environment: Environment, searchId: string, timeoutMs = 120_000): Promise<Json> => {
+  await waitFor(`the work of search ${searchId} to end`, async () => {
+    const detail = await environment.detail(searchId);
+    return detail.working === false && detail.status !== "running" ? detail : null;
+  }, timeoutMs, 100);
+  await waitRunFreed(environment, searchId, timeoutMs);
+  return environment.detail(searchId);
+};
+
+/** The search's conversation as the page reads it (the framework's page route), newest page or the one before `before`. */
+export const conversationOf = async (environment: Environment, searchId: string, before?: string): Promise<Json> => {
+  const detail = await environment.detail(searchId);
+  const bindingId = detail.conversation?.bindingId as string | undefined;
+  if (!bindingId) throw new Error(`Search ${searchId} has no conversation.`);
+  const route = `${await environment.node.pagePath(environment.applicationId)}/agent-conversations/${encodeURIComponent(bindingId)}${before ? `?before=${encodeURIComponent(before)}` : ""}`;
+  const reply = await environment.node.rest("GET", route);
+  if (reply.status !== 200) throw new Error(`Conversation read failed: ${reply.status} ${JSON.stringify(reply.body)}`);
+  return reply.body;
+};
+
+/** The framework's run events of a search (family and payload reason), oldest first, from the node's event journal (read only). */
+export const runEventsOf = (environment: Environment, searchId: string): Array<{ family: string; reason: string | null }> => {
+  const databases = findFiles(environment.node.dataDir, (file) => file.endsWith("platform.sqlite"));
+  for (const database of databases) {
+    const rows = appRows(database, "select family, payload_json from __autobyteus_execution_event_journal where launch_request_id = ? order by journal_sequence", searchId);
+    if (rows.length) return rows.map((row) => ({ family: row.family as string, reason: (JSON.parse(row.payload_json as string) as { reason?: string }).reason ?? null }));
+  }
+  return [];
+};
 
 export const ALL_PLATFORMS = ["reddit", "hackernews", "indiehackers", "stackoverflow", "quora", "x", "linkedin", "devto", "medium"];

@@ -16,6 +16,7 @@
  *   from outside; the no-binding branch of the delete runs here in API-80-01's second delete.)
  *   API-80-05 a running search with its run view open: the run is stopped, then everything goes; the open view does not
  *             show it running; the model's late reply brings nothing back (AC-002, AC-005)
+ *   API-789-10 a search the user chatted with, deleted while the agent works from a message (autobyteus-789 AC-012)
  *   API-80-06 the node cannot remove the run's folder: the delete is refused with the node's message, the search stays
  *             as it was; deleting again after the node recovers completes (AC-004). Needs a process that cannot write
  *             into a read-only folder: as root, run the file under
@@ -40,7 +41,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POSTS, quoteOf } from "./support/corpus.js";
 import {
   PROFILE, appRows, bindingOf, callTool, closing, e2eEnabled, findFiles, gate, heldBy, makeSyntheticKey, playSteps, runSearch,
-  sleep, startEnvironment, waitFor, waitRunFreed, type Environment, type Json,
+  searchThenChat, sleep, startEnvironment, waitFor, waitRunFreed, waitWorkEnded, type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
 
@@ -268,7 +269,7 @@ describe.runIf(e2eEnabled)("Deleting a search on a real AutoByteus node (autobyt
   it("API-80-03: a stopped search goes with its run", async () => {
     const held1 = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held1, callTool("search_tavily", { query: QUERY, scope: "posts" })), () => closing]));
-    const { searchId } = await environment.command("startSearch", { target: "https://stopped-avocet.example" });
+    const { searchId } = await environment.command("startSearch", { request: "https://stopped-avocet.example" });
     await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
     await environment.command("stopSearch", { searchId });
     expect(await environment.detail(searchId)).toMatchObject({ status: "failed", failureKind: "stopped" });
@@ -284,7 +285,7 @@ describe.runIf(e2eEnabled)("Deleting a search on a real AutoByteus node (autobyt
   it("API-80-05: a running search with its run view open is stopped, then goes with its run; the view does not show it running; the model's late reply brings nothing back", async () => {
     const held1 = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held1, callTool("search_tavily", { query: QUERY, scope: "posts" })), () => closing]));
-    const { searchId } = await environment.command("startSearch", { target: "https://running-curlew.example" });
+    const { searchId } = await environment.command("startSearch", { request: "https://running-curlew.example" });
     await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
     expect((await environment.detail(searchId)).status).toBe("running");
     const held = await holdOf(searchId, "curlew");
@@ -304,16 +305,55 @@ describe.runIf(e2eEnabled)("Deleting a search on a real AutoByteus node (autobyt
     if (!view.closed()) expect(statusesOf().at(-1)).not.toBe("running");
 
     // The model's held reply arrives after everything was deleted: it reaches no run and recreates nothing.
-    const requestsBefore = environment.model.requests.filter((request) => request.target === "https://running-curlew.example").length;
+    const requestsBefore = environment.model.requests.filter((request) => request.request === "https://running-curlew.example").length;
     held1.release();
     // A sentinel search runs to its end afterwards: the worker handled everything that came before it.
     environment.model.setScript(completeRun());
     const sentinel = await runSearch(environment, "https://sentinel-tern.example");
     expect(sentinel.final.status).toBe("done");
-    expect(environment.model.requests.filter((request) => request.target === "https://running-curlew.example").length,
+    expect(environment.model.requests.filter((request) => request.request === "https://running-curlew.example").length,
       "the deleted run asked the model nothing more").toBe(requestsBefore);
     await expectGone(held);
     view.close();
+  }, 420_000);
+
+  it("API-789-10: a search the user chatted with goes with its whole conversation, also while the agent works from a message; the late reply brings nothing back", async () => {
+    const held1 = gate();
+    const leads = [{ url: POSTS.redditAsk!.url, platform: "reddit", title: POSTS.redditAsk!.title, quote: quoteOf(POSTS.redditAsk!, 5, 12), reason: "asks", score: 9, kind: "asking" }];
+    environment.model.setScript(searchThenChat([
+      () => callTool("submit_profile", PROFILE),
+      () => callTool("search_tavily", { query: QUERY, scope: "posts" }),
+      () => callTool("submit_leads", { queriesRun: [QUERY], leads }),
+      () => callTool("submit_drafts", { drafts: [{ leadUrl: POSTS.redditAsk!.url, text: `Reply. ${DISCLOSURE}` }] }),
+      () => closing,
+    ], {
+      "which lead": [() => ({ kind: "text", text: "The Reddit one." })],
+      "find more": [heldBy(held1, callTool("search_tavily", { query: "more", scope: "posts" })), () => closing],
+    }));
+    const { searchId, final } = await runSearch(environment, "https://chatty-dunlin.example");
+    expect(final.status).toBe("done");
+    await waitWorkEnded(environment, searchId);
+    await environment.command("sendChatMessage", { searchId, text: "Remind me which lead is best?" });
+    await waitWorkEnded(environment, searchId);
+    // The conversation (launch, the question and its answer) is the run's; the delete is asked while the agent works.
+    await environment.command("sendChatMessage", { searchId, text: "Please find more" });
+    await waitFor("the chat turn to reach the model", () => environment.model.requests.some((request) => request.lastUserMessage === "Please find more"));
+    expect(await environment.detail(searchId)).toMatchObject({ status: "done", working: true });
+    expect(bindingOf(environment, searchId).status).toBe("ATTACHED");
+    const held = await holdOf(searchId, "dunlin");
+    await expectPresent(held);
+    const { result } = await deleteAndWaitForFeed(searchId);
+    expect(result).toEqual(DELETED);
+    await expectGone(held);
+
+    const tavilyBefore = environment.tavily.calls.length;
+    held1.release();
+    environment.model.setScript(completeRun());
+    const sentinel = await runSearch(environment, "https://sentinel-knot.example");
+    expect(sentinel.final.status).toBe("done");
+    expect(environment.tavily.calls.filter((call) => call.body.query === "more"), "the deleted run's late search reached nothing").toEqual([]);
+    expect(environment.tavily.calls.length).toBeGreaterThan(tavilyBefore);
+    await expectGone(held);
   }, 420_000);
 
   it("API-80-06: when the node cannot remove the run's folder the delete is refused with its message and the search stays; deleting again after it recovers completes", async (context) => {
@@ -362,7 +402,7 @@ describe.runIf(e2eEnabled)("Deleting a search on a real AutoByteus node (autobyt
   it("API-80-07: a working search's run shows its real status live, refuses commands, and shows the ended status afterwards", async () => {
     const held1 = gate();
     environment.model.setScript(playSteps([() => callTool("submit_profile", PROFILE), heldBy(held1, callTool("search_tavily", { query: QUERY, scope: "posts" })), ...completeRunTail()]));
-    const { searchId } = await environment.command("startSearch", { target: "https://live-sanderling.example" });
+    const { searchId } = await environment.command("startSearch", { request: "https://live-sanderling.example" });
     await waitFor("the profile", async () => (await environment.detail(searchId)).profile);
     const { runId } = await holdOf(searchId, "sanderling");
 
