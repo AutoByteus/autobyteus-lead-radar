@@ -637,7 +637,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
         // Tavily holds this search's answer (below): the step runs while the panel shows it.
         () => callTool("search_tavily", { query: "booking links agencies", scope: "posts", timeRange: "month" }),
         () => callTool("submit_leads", { queriesRun: ["booking links agencies"], leads: [dated(POSTS.xPost!, 6, "complaining", "x", 3)] }),
-        () => callTool("submit_drafts", { drafts: [{ leadUrl: POSTS.xPost!.url, text: `Reply 3. ${DISCLOSURE}` }] }),
+        () => callTool("submit_drafts", { drafts: [{ leadUrl: POSTS.xPost!.url, text: `Reply for the newly added lead. ${DISCLOSURE}` }] }),
         () => ({ kind: "text", text: "I added 1 lead from the last month and drafted a reply." }),
       ],
       "newest first": [
@@ -645,7 +645,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
         () => ({ kind: "text", text: "Now newest first; the undated one is last." }),
       ],
       "shorter": [
-        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.redditAsk!.url, text: `Short. ${DISCLOSURE}` }] }),
+        () => callTool("rewrite_drafts", { drafts: [{ leadUrl: POSTS.xPost!.url, text: `Short. ${DISCLOSURE}` }] }),
         () => ({ kind: "text", text: "The first draft is shorter now." }),
       ],
       "keep looking": [heldBy(stopHeld, callTool("search_tavily", { query: "late", scope: "posts" })), () => ({ kind: "text", text: "late" })],
@@ -716,14 +716,21 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await waitWorkEnded(environment, search.searchId);
 
     // A rewrite after an approval: the draft waits for a decision again, and the note says so.
-    const firstDraft = app().locator(`article.draft[data-draft-id]`, { hasText: "Reply 1." });
+    const draftRows = app().locator("article.draft[data-draft-id]");
+    const firstDraft = draftRows.first();
+    expect(await text(firstDraft.locator(".draft-context"))).toContain(POSTS.xPost!.title);
+    const firstDraftId = await firstDraft.getAttribute("data-draft-id");
+    const beforeRewrite = await draftRows.locator(".draft-text").allInnerTexts();
+    expect(beforeRewrite).toHaveLength(4);
+    expect(beforeRewrite[0]).toBe(`Reply for the newly added lead. ${DISCLOSURE}`);
     await firstDraft.getByRole("button", { name: "Approve" }).click();
     await firstDraft.locator(".pill-success", { hasText: "Approved" }).waitFor();
     await sendInPanel("Make the first draft shorter");
     await log.locator(".abc-note", { hasText: "1 draft rewritten · waiting for your decision again" }).waitFor({ timeout: 60_000 });
-    const rewritten = app().locator("article.draft", { hasText: "Short." });
-    await rewritten.waitFor({ timeout: 30_000 });
-    expect(await rewritten.locator(".pill-success", { hasText: "Approved" }).count(), "no longer approved").toBe(0);
+    await firstDraft.locator(".draft-text", { hasText: "Short." }).waitFor({ timeout: 30_000 });
+    expect(await firstDraft.getAttribute("data-draft-id")).toBe(firstDraftId);
+    expect(await draftRows.locator(".draft-text").allInnerTexts()).toEqual([`Short. ${DISCLOSURE}`, ...beforeRewrite.slice(1)]);
+    expect(await firstDraft.locator(".pill-success", { hasText: "Approved" }).count(), "no longer approved").toBe(0);
     await shot("UI-789-01-06-rewritten.png");
     await waitWorkEnded(environment, search.searchId);
 
