@@ -6,6 +6,8 @@
     "submit_leads",
     "submit_companies",
     "submit_drafts",
+    "rank_leads",
+    "rewrite_drafts",
     "report_search_failure"
   ],
   "skillNames": [],

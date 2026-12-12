@@ -41,8 +41,6 @@ export type TavilyScope = "posts" | "site" | "news" | "web";
 /** How far back a `search_tavily` call looks (Tavily's `time_range`); `posts` looks back a year unless the agent narrows it. */
 export type TavilyTimeRange = "day" | "week" | "month" | "year";
 
-export const TAVILY_TIME_RANGES: readonly TavilyTimeRange[] = ["day", "week", "month", "year"];
-
 export const MAX_DRAFTS_PER_SEARCH = 5;
 export const MIN_DRAFT_SCORE = 5;
 export const MAX_COMPANIES_PER_SEARCH = 5;

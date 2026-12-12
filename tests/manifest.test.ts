@@ -20,6 +20,12 @@ describe("the manifest agrees with the code", () => {
     expect(manifest.agentTools.map((tool) => tool.name).sort()).toEqual(Object.keys(backend.agentToolHandlers ?? {}).sort());
   });
 
+  it("gives its agent every tool it declares (autobyteus-789 CR-001: a declaration is not a grant; the agent selects them)", () => {
+    // The node exposes to a run only the tools its agent definition selects; validate checks only the selected names.
+    const config = JSON.parse(readFileSync(join(root, "src/agents/lead-radar/agent-config.json"), "utf8")) as { toolNames: string[] };
+    expect([...config.toolNames].sort()).toEqual(manifest.agentTools.map((tool) => tool.name).sort());
+  });
+
   it("declares no tool name the platform keeps for its own tools (the node refuses such an application at start)", () => {
     // The static Agent Tools of the AutoByteus platform (autobyteus-server-ts/src/agent-tools), as of 2026-12-04.
     // The node checks this only when it starts, so a collision is invisible to pack and validate (FW-023).
