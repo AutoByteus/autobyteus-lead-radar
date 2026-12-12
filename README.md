@@ -7,7 +7,7 @@ Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace
 ## What you get from one search
 
 - **A product profile:** what it does, the problems it solves, the ideal customer and how people describe the pain.
-- **Leads:** public posts from the last year, in the agent's order (newer and better fit first). Each has the site, the author, how long ago it was posted when the source gives a date ("Date unknown" otherwise), a link to the post, what kind of post it is (asking, complaining, discussing, an article or a competitor), a short quote, a fit score from 0 to 10 and a one-line reason.
+- **Leads:** public posts in the agent's order. The agent is instructed to leave out posts older than a year and favor recent, relevant posts. Check the source before replying: the model can miss a date or include an older post. Each lead shows the site, the author, how long ago it was posted when the agent supplies a date ("Date unknown" otherwise), a link to the post, what kind of post it is (asking, complaining, discussing, an article or a competitor), a short quote, a fit score from 0 to 10 and a one-line reason.
 - **Target companies** (up to 5): companies that would use the product and show a buying signal (hiring, adopting a tool, struggling with the problem, funding), each with a source link.
 - **Reply drafts** for the best leads (score 5 or more, up to 5). Each draft ends with an honest disclosure line, for example `disclosure: I'm Ryan and I work on Cal.com`.
 
@@ -17,7 +17,9 @@ Searches and their results are kept on your machine, listed in the app, and open
 
 ## Install
 
-You need **AutoByteus v1.5.16-beta.2 or later** (earlier versions are not supported; deleting a search needs it), with **Applications** turned on. A new AutoByteus node has it off: switch it on in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+Lead Radar 1.2.0 requires **AutoByteus v1.5.16-beta.7 or a later node with frontend SDK contract 7**. On a new node, turn on **Applications** in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+
+If you use Lead Radar 1.1.0, update it to 1.2.0 when you upgrade AutoByteus to contract 7. Your existing searches, drafts and decisions are kept. Version 1.1.0 will not load on the new node.
 
 - **From the list:** open Settings → Applications. Lead Radar appears under the available applications once the list carries it. Choose **Install**.
 - **From a file:** download `lead-radar-<version>.tar.gz` from this repository's Releases page, then choose Settings → Applications → **Install it yourself → From a file**. AutoByteus tells you it has not checked the file, then runs its package checks.

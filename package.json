@@ -14,17 +14,14 @@
     "package:release": "node scripts/package-release.mjs"
   },
   "dependencies": {
-    "@autobyteus/application-backend-sdk": "file:.local-sdk/autobyteus-application-backend-sdk-0.2.0.tgz",
-    "@autobyteus/application-frontend-sdk": "file:.local-sdk/autobyteus-application-frontend-sdk-0.2.0.tgz"
+    "@autobyteus/application-backend-sdk": "^0.4.0",
+    "@autobyteus/application-frontend-sdk": "^0.4.0"
   },
   "devDependencies": {
-    "@autobyteus/application-devkit": "file:.local-sdk/autobyteus-application-devkit-0.2.0.tgz",
+    "@autobyteus/application-devkit": "^0.4.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },
-  "license": "Apache-2.0",
-  "overrides": {
-    "@autobyteus/application-sdk-contracts": "file:.local-sdk/autobyteus-application-sdk-contracts-0.2.0.tgz"
-  }
+  "license": "Apache-2.0"
 }
