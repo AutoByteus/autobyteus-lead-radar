@@ -12,6 +12,9 @@ import { runInSearchQueue } from "./search-work-queue.js";
 export const INTERRUPTED_MESSAGE =
   "The search was interrupted: AutoByteus or the Lead Radar app restarted while it was running.";
 
+/** The text of a search whose run's stream Lead Radar could not subscribe to. */
+export const FOLLOW_FAILED = "Lead Radar could not follow the run.";
+
 /** The framework's reason on RUN_TERMINATED when Lead Radar's own idle shutdown ended the run. */
 export const IDLE_SHUTDOWN_REASON = "idle_shutdown";
 
@@ -66,8 +69,9 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
     if (changed) await notify(searchId);
   };
 
+  /** Ends the binding's run when it may still be live: ATTACHED, or FAILED (a failed run is not necessarily stopped). */
   const terminateBinding = async (binding: Binding | null): Promise<void> => {
-    if (binding?.status === "ATTACHED") await context.agentExecution.terminate(binding.bindingId);
+    if (binding?.status === "ATTACHED" || binding?.status === "FAILED") await context.agentExecution.terminate(binding.bindingId);
   };
 
   const terminateRunOf = async (searchId: string): Promise<void> => {
@@ -92,7 +96,7 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
     // The binding ended: its end event decides (the framework delivers it at least once).
     if (signal.kind === "closed" && signal.reason === "BINDING_ENDED") return unwatchSearchRun(searchId);
     const message = signal.kind === "followFailed"
-      ? "Lead Radar could not follow the run."
+      ? FOLLOW_FAILED
       : signal.errorMessage ?? `The run ended before delivering results (stream closed: ${signal.reason}).`;
     await endWork(searchId, { kind: "run_failed", message });
     await terminateRunOf(searchId);
@@ -137,8 +141,8 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
     /**
      * A framework run event ended the run of a search (delivered at least once). The idle shutdown's own end writes
      * nothing (the turn end did), and an end of a run that has been reopened since belongs to an earlier period of the
-     * conversation. Every other end ends the work; the watch stays after RUN_FAILED (a FAILED binding still streams, and
-     * its next turn end shuts its run down).
+     * conversation. Every other end ends the work. A failed run may still be live: after the writes it is shut down if
+     * idle (U-003); while a turn still runs the watch stays, and that turn's end shuts it down.
      */
     onRunEnded: (binding: Binding, end: SearchRunEnd): Promise<void> =>
       runInSearchQueue(binding.launchRequestId, async () => {
@@ -146,7 +150,11 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
         const current = await context.agentExecution.get(binding.bindingId);
         if (end.family !== "failed" && current?.status === "ATTACHED") return;
         await endWork(binding.launchRequestId, failureOfRunEnd(binding, end));
-        if (end.family !== "failed") await unwatchSearchRun(binding.launchRequestId);
+        if (end.family === "failed") {
+          const { shutDown } = await context.agentExecution.shutDownIfIdle(binding.bindingId);
+          if (!shutDown) return;
+        }
+        await unwatchSearchRun(binding.launchRequestId);
       }),
 
     /** The user stopped the search's work (the first search, or chat work): write first, then terminate the run (AR-003). */
@@ -160,7 +168,7 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
     /**
      * Worker start (DS-006). After an AutoByteus restart or an app reload the framework restores runs idle with
      * their bindings still ATTACHED, so nothing would ever arrive: fail every running search, end every chat work and
-     * free the runs.
+     * free the runs, the ATTACHED ones and the FAILED ones (a failed run may still be live).
      */
     async recoverOnStart(): Promise<void> {
       const running = withAppDatabase(context.storage.appDatabasePath, (db) =>
@@ -171,9 +179,8 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
       }
       const cleared = withAppDatabase(context.storage.appDatabasePath, (db) => createSearchRepository(db).clearAllChatWork());
       for (const searchId of cleared) await notify(searchId);
-      const attached = await context.agentExecution.list({ status: "ATTACHED" });
-      for (const binding of attached) {
-        await terminateBinding(binding);
+      for (const status of ["ATTACHED", "FAILED"] as const) {
+        for (const binding of await context.agentExecution.list({ status })) await terminateBinding(binding);
       }
     },
   };

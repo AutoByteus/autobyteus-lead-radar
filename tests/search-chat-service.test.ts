@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSearchChatService, NO_CONVERSATION } from "../src/backend/services/search-chat-service.js";
 import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
-import { createSearchLifecycleService, IDLE_SHUTDOWN_REASON } from "../src/backend/services/search-lifecycle-service.js";
+import { createSearchLifecycleService, FOLLOW_FAILED, IDLE_SHUTDOWN_REASON } from "../src/backend/services/search-lifecycle-service.js";
 import { createSearchResultService } from "../src/backend/services/search-result-service.js";
 import { isWatched, unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
 import { runInSearchQueue } from "../src/backend/services/search-work-queue.js";
@@ -33,6 +33,7 @@ describe("SearchChatService: a chat message to a search's agent (autobyteus-789,
     expect(fake.bindings.get(bindingId)!.status).toBe("TERMINATED");
     expect(isWatched(searchId)).toBe(false);
     fake.calls.subscribe.length = 0;
+    fake.calls.sendInput.length = 0;
     fake.calls.notifications.length = 0;
   };
 
@@ -92,6 +93,7 @@ describe("SearchChatService: a chat message to a search's agent (autobyteus-789,
     ({ searchId } = await createSearchLaunchService(fake.context).start("cal.com"));
     bindingId = [...fake.bindings.values()].find((binding) => binding.launchRequestId === searchId)!.bindingId;
     fake.calls.subscribe.length = 0;
+    fake.calls.sendInput.length = 0;
     await chat().send(searchId, "Focus on agencies");
     expect(fake.calls.reopen).toEqual([]);
     expect(fake.calls.subscribe).toEqual([]);
@@ -109,6 +111,16 @@ describe("SearchChatService: a chat message to a search's agent (autobyteus-789,
     expect(row()).toMatchObject({ status: "done", chat_work_since: null });
     // opened, then closed: the page was told both times
     expect(fake.calls.notifications).toHaveLength(2);
+  });
+
+  it("when the reopened run cannot be followed, the message is not sent, chat work ends and the run is ended", async () => {
+    await finishedSearch();
+    fake.behavior.subscribeError = new Error("transport");
+    await expect(chat().send(searchId, "more")).rejects.toThrow(FOLLOW_FAILED);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.calls.sendInput).toEqual([]);
+    expect(row()).toMatchObject({ status: "done", chat_work_since: null });
+    expect(fake.calls.terminate).toEqual([bindingId]);
   });
 
   it("refuses an empty message and a search without a conversation, writing nothing", async () => {

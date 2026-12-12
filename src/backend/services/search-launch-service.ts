@@ -14,7 +14,10 @@ import { createSearchRepository } from "../repositories/search-repository.js";
 import { domainOf, websiteIn } from "./quote-matcher.js";
 import { createSearchLifecycleService } from "./search-lifecycle-service.js";
 import { createSearchSettingsService } from "./search-settings-service.js";
-import { watchSearchRun } from "./search-run-monitor.js";
+import { unwatchSearchRun, watchSearchRun } from "./search-run-monitor.js";
+import { runInSearchQueue } from "./search-work-queue.js";
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The first message of the run, built from the stored search only: the row is the one source of the settings. */
 export const buildLaunchMessage = (search: Pick<SearchRow, "request" | "settings">): string => {
@@ -37,7 +40,9 @@ export const buildLaunchMessage = (search: Pick<SearchRow, "request" | "settings
  * Starts a search (DS-001): the user's sentence (the request) and the settings are checked and the slot must be
  * runnable, each refusing without writing a row; then the row is written with the settings snapshot, then the agent
  * starts with the search ID as `launchRequestId`, so every binding names its search. A web address in the sentence is
- * the product's site (else the agent's profile gives it).
+ * the product's site (else the agent's profile gives it). In the search's queue the run starts without input, the worker
+ * follows it, and only then is the launch message sent (CRR-003 CR-004): a first turn that ends at once is still seen,
+ * and its end is handled after the launch. A refused first message fails the launch with the node's words and ends the run.
  */
 export const createSearchLaunchService = (context: LeadRadarContext) => ({
   async start(rawRequest: string): Promise<{ searchId: string }> {
@@ -65,30 +70,40 @@ export const createSearchLaunchService = (context: LeadRadarContext) => ({
     });
     const lifecycle = createSearchLifecycleService(context);
 
-    let binding;
-    try {
-      binding = await context.agentExecution.startAgent({
-        launchRequestId: searchId,
-        executionResourceRef: slot.executionResourceRef,
-        launch: buildEffectiveAgentRunLaunch({ configuration: slot }),
-        initialInput: { text: buildLaunchMessage(search) },
-      });
-    } catch (error) {
-      // startAgent can throw after the framework already made the binding: the binding decides.
-      binding = await context.agentExecution.findByLaunchRequestId(searchId);
-      if (!binding) {
-        await lifecycle.failLaunch(searchId, error instanceof Error ? error.message : String(error));
-        return { searchId };
+    await runInSearchQueue(searchId, async () => {
+      let binding;
+      try {
+        binding = await context.agentExecution.startAgent({
+          launchRequestId: searchId,
+          executionResourceRef: slot.executionResourceRef,
+          launch: buildEffectiveAgentRunLaunch({ configuration: slot }),
+        });
+      } catch (error) {
+        // startAgent can throw after the framework already made the binding: the binding decides.
+        binding = await context.agentExecution.findByLaunchRequestId(searchId);
+        if (!binding) {
+          await lifecycle.failLaunch(searchId, messageOf(error));
+          return;
+        }
       }
-    }
 
-    await watchSearchRun({
-      agentExecution: context.agentExecution,
-      searchId,
-      bindingId: binding.bindingId,
-      receiver: lifecycle,
+      const followed = await watchSearchRun({
+        agentExecution: context.agentExecution, searchId, bindingId: binding.bindingId, receiver: lifecycle,
+      });
+      if (!followed) return; // the queued `followFailed` fails the search and ends the run
+      try {
+        await context.agentExecution.sendInput({
+          address: { bindingId: binding.bindingId, memberAddress: null },
+          input: { text: buildLaunchMessage(search) },
+        });
+      } catch (error) {
+        await lifecycle.failLaunch(searchId, messageOf(error));
+        await context.agentExecution.terminate(binding.bindingId);
+        await unwatchSearchRun(searchId);
+        return;
+      }
+      await context.publishNotification(SEARCH_CHANGED_TOPIC, { searchId });
     });
-    await context.publishNotification(SEARCH_CHANGED_TOPIC, { searchId });
     return { searchId };
   },
 });

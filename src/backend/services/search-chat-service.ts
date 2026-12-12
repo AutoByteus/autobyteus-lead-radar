@@ -1,5 +1,5 @@
 import type { LeadRadarContext } from "../domain/lead-radar-context.js";
-import { createSearchLifecycleService } from "./search-lifecycle-service.js";
+import { createSearchLifecycleService, FOLLOW_FAILED } from "./search-lifecycle-service.js";
 import { isWatched, watchSearchRun } from "./search-run-monitor.js";
 import { runInSearchQueue } from "./search-work-queue.js";
 
@@ -27,8 +27,9 @@ export const createSearchChatService = (context: LeadRadarContext) => {
         await lifecycle.beginChatWork(searchId);
         try {
           if (binding.status === "TERMINATED") await agentExecution.reopen(binding.bindingId);
-          if (!isWatched(searchId)) {
-            await watchSearchRun({ agentExecution, searchId, bindingId: binding.bindingId, receiver: lifecycle });
+          if (!isWatched(searchId)
+            && !(await watchSearchRun({ agentExecution, searchId, bindingId: binding.bindingId, receiver: lifecycle }))) {
+            throw new Error(FOLLOW_FAILED);
           }
           await agentExecution.sendInput({ address: { bindingId: binding.bindingId, memberAddress: null }, input: { text } });
         } catch (error) {

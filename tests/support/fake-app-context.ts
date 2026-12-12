@@ -6,6 +6,7 @@ import {
   ApplicationConfigurationError,
   type ApplicationAgentBinding,
   type ApplicationAgentEventStreamObserver,
+  type ApplicationAgentEvent,
   type ApplicationConfigurationSnapshot,
 } from "@autobyteus/application-backend-sdk";
 import type { LeadRadarContext } from "../../src/backend/domain/lead-radar-context.js";
@@ -70,6 +71,8 @@ export const createFakeAppContext = () => {
     shutDownIfIdle: [] as string[],
     sendInput: [] as Array<{ bindingId: string; text: string | undefined }>,
     resolvedSecrets: [] as string[],
+    /** The order of the run calls: `startAgent`, `subscribe`, `sendInput`, `terminate`. */
+    sequence: [] as string[],
   };
   const behavior = {
     requireRunnableError: null as Error | null,
@@ -89,6 +92,8 @@ export const createFakeAppContext = () => {
     reopenError: null as Error | null,
     /** What `agentExecution.sendInput` rejects with (e.g. a runtime that is not signed in). */
     sendInputError: null as Error | null,
+    /** A turn that ends at once: the run's stream sends this event while `sendInput` is still answering. */
+    turnEndOnSend: null as ApplicationAgentEvent["event"] | null,
   };
   let bindingCounter = 0;
 
@@ -132,6 +137,7 @@ export const createFakeAppContext = () => {
     agentExecution: {
       startAgent: async (input) => {
         calls.startAgent.push({ launchRequestId: input.launchRequestId, text: input.initialInput?.text });
+        calls.sequence.push("startAgent");
         const binding = makeBinding(input.launchRequestId, `binding-${++bindingCounter}`);
         if (behavior.startAgentError) {
           if (behavior.bindingBeforeStartAgentThrows) bindings.set(binding.bindingId, binding);
@@ -143,11 +149,13 @@ export const createFakeAppContext = () => {
       subscribeEventStream: async (address, observer) => {
         if (behavior.subscribeError) throw behavior.subscribeError;
         calls.subscribe.push(address.bindingId);
+        calls.sequence.push("subscribe");
         observers.set(address.bindingId, observer);
         return { subscriptionId: `sub-${address.bindingId}`, unsubscribe: async () => { calls.unsubscribe.push(address.bindingId); } };
       },
       terminate: async (bindingId) => {
         calls.terminate.push(bindingId);
+        calls.sequence.push("terminate");
         const binding = bindings.get(bindingId);
         if (!binding) return null;
         const ended = { ...binding, status: "TERMINATED" as const };
@@ -166,9 +174,12 @@ export const createFakeAppContext = () => {
       startAgentTeam: async () => { throw new Error("not used"); },
       sendInput: async ({ address, input }) => {
         calls.sendInput.push({ bindingId: address.bindingId, text: input.text });
+        calls.sequence.push("sendInput");
         if (behavior.sendInputError) throw behavior.sendInputError;
         const binding = bindings.get(address.bindingId);
         if (!binding) throw new Error("No such binding.");
+        const ended = behavior.turnEndOnSend;
+        if (ended) void observers.get(address.bindingId)?.onEvent({ event: ended } as never);
         return binding;
       },
       reopen: async (bindingId) => {

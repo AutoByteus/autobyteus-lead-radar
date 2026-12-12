@@ -195,10 +195,10 @@ describe("Settings: what a new search uses", () => {
       expect(message).toContain('- Disclosure line: put a line starting "disclosure:" in every draft, saying you work on the product.');
     });
 
-    it("is what the agent is started with, built from the stored row", async () => {
+    it("is the run's first message, built from the stored row", async () => {
       fake.behavior.snapshot = snapshot({ disclosureName: "Ryan", maxLeads: 7 });
       await start("Cal.com scheduling");
-      const text = fake.calls.startAgent[0]!.text!;
+      const text = fake.calls.sendInput[0]!.text!;
       expect(text).toContain("The user's request: Cal.com scheduling\nSettings for this search:");
       expect(text).toContain("- Maximum leads: 7");
       expect(text).toContain("naming yourself as Ryan");
