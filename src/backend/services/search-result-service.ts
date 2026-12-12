@@ -26,6 +26,13 @@ import { accept, canWork, countOf, loadSearch, NOT_RUNNING, refuse, searchIdOfCa
  * results does not name the product, as the hack day accepted it; only a URL whose every result names the product
  * is refused. The quote check uses the same results.
  */
+/**
+ * The end of the first search's turn, in the first `submit_drafts` reply (CRR-005 CR-008). It ends only this turn: the
+ * reply stays in the run's context, and the chat that follows uses the tools ("The chat" in `agent.md`).
+ */
+export const FIRST_SEARCH_COMPLETE =
+  "The first search is complete: end this turn now and write nothing more in it. When the user writes in the chat later, use the tools as the chat asks.";
+
 const eligibleResults = (url: string, recorded: readonly RecordedResult[], productName: string): RecordedResult[] => {
   const wanted = normalizeUrl(url);
   return recorded.filter(
@@ -214,7 +221,7 @@ export const createSearchResultService = (context: LeadRadarContext) => {
         );
         if (!first) return accept(`${countOf(input.drafts.length, "draft", "drafts")} added.`);
         searches.complete(searchId, new Date().toISOString());
-        return accept(`${input.drafts.length} drafts saved. The search is complete; do not call any more tools.`);
+        return accept(`${input.drafts.length} drafts saved. ${FIRST_SEARCH_COMPLETE}`);
       }),
 
     /** Replaces the text of existing drafts; each waits for the user's decision again (DEC-007). */

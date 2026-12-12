@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
+import { createSearchResultService, FIRST_SEARCH_COMPLETE } from "../src/backend/services/search-result-service.js";
 import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
 import { insertRunningSearch, lead, queries, leadList, profile, recordLeadPosts } from "./support/sample-results.js";
 
@@ -154,7 +154,7 @@ describe("SearchResultService: which result is accepted when", () => {
     it("completes the search with one pending draft per lead and notifies once", async () => {
       await readyWith([9, 8, 7, 3]);
       const outcome = await tools.submitDrafts(bindingId, { drafts: [draftFor(1), draftFor(2), draftFor(3)] });
-      expect(outcome.accepted).toBe(true);
+      expect(outcome).toEqual({ accepted: true, text: `3 drafts saved. ${FIRST_SEARCH_COMPLETE}` });
       expect(state()).toMatchObject({ status: "done", failure_kind: null });
       expect(state().finished_at).not.toBeNull();
       expect(fake.query<{ decision: string }>("SELECT decision FROM drafts").map((d) => d.decision)).toEqual(["pending", "pending", "pending"]);
