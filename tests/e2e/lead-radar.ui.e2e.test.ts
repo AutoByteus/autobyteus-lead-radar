@@ -649,6 +649,9 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
         () => ({ kind: "text", text: "The first draft is shorter now." }),
       ],
       "keep looking": [heldBy(stopHeld, callTool("search_tavily", { query: "late", scope: "posts" })), () => ({ kind: "text", text: "late" })],
+      // The model refuses the call: the turn fails (contract 7: its one end is ERROR). Last: the native runtime carries a
+      // failed turn's message into the next request, which must still match its own key first.
+      "Fail please": [() => ({ kind: "error", status: 400 })],
     }));
     const titles = async (): Promise<string[]> => app().locator("article.lead a.lead-title").allInnerTexts();
     const panel = app().locator('[data-testid="agent-chat-panel"]');
@@ -724,6 +727,38 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await shot("UI-789-01-06-rewritten.png");
     await waitWorkEnded(environment, search.searchId);
 
+    // A chat turn the model fails, five times (Known Risk 6: the panel settles at the live ERROR and reads the newest page
+    // at once; the turn's TURN_FAILURE must be there, or the error line would vanish until the next settle). Each time:
+    // the error line shows live, and it is still there through the settle and 3 s after; the search stays as it was.
+    const errors = log.locator('[data-testid="agent-chat-error"]');
+    const leadsBeforeFailures = await titles();
+    const failureSamples: Array<{ round: number; shownMs: number; lowestAfterShown: number; expected: number }> = [];
+    for (let round = 1; round <= 5; round += 1) {
+      const before = await errors.count();
+      const sentAt = Date.now();
+      await sendInPanel(`Fail please ${round}`);
+      await waitFor(`the failed turn's error line (${round})`, async () => (await errors.count()) > before || null, 60_000, 25);
+      const shownMs = Date.now() - sentAt;
+      let lowest = Number.MAX_SAFE_INTEGER;
+      let quietSince = 0;
+      const until = Date.now() + 60_000;
+      while (Date.now() < until) {
+        lowest = Math.min(lowest, await errors.count());
+        const working = await app().locator('[data-testid="agent-chat-working"]').isVisible();
+        if (working) quietSince = 0;
+        else if (quietSince === 0) quietSince = Date.now();
+        else if (Date.now() - quietSince > 3_000) break;
+        await sleep(25);
+      }
+      failureSamples.push({ round, shownMs, lowestAfterShown: lowest, expected: before + 1 });
+      await waitWorkEnded(environment, search.searchId);
+    }
+    console.log("UI-789-01 failed chat turns (Known Risk 6):", JSON.stringify(failureSamples), "line:", JSON.stringify(await text(errors.last())));
+    expect(failureSamples.filter((sample) => sample.lowestAfterShown < sample.expected), "an error line that vanished after it showed").toEqual([]);
+    expect(await titles(), "a failed chat turn changes no lead").toEqual(leadsBeforeFailures);
+    expect((await environment.detail(search.searchId))).toMatchObject({ status: "done", working: false });
+    await shot("UI-789-01-06b-failed-turns.png");
+
     // Stop from the panel during chat work: the work ends, everything found stays, the late call changes nothing.
     const kept = await titles();
     await sendInPanel("Please keep looking");
@@ -750,7 +785,8 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await titles()).toEqual(kept);
     await app().locator('[data-testid="agent-chat-launcher"]').click();
     await log.locator(".abc-agent .abc-text", { hasText: "The first draft is shorter now." }).waitFor({ timeout: 60_000 });
-    expect(await log.locator(".abc-user").count()).toBe(5);
+    expect(await log.locator(".abc-user").count()).toBe(10);
+    expect(await log.locator('[data-testid="agent-chat-error"]').count(), "the five failed turns read back from history").toBe(5);
     await shot("UI-789-01-08-after-reload.png");
     await app().locator('[data-testid="agent-chat-close"]').click();
   }, 900_000);

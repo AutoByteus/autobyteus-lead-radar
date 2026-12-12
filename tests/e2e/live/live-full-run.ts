@@ -12,6 +12,8 @@
 // Lead Radar needs the key for every search (design SR-008): without one the search is refused, which `API-16` covers.
 // The node starts on its own port and data folder under a throwaway directory, never ~/.autobyteus or port 8000. Prompts of a
 // live run are synthetic. To see what the model is sent, point the host at tests/e2e/live/lm-proxy.mjs.
+// LIVE_RUN_CODEX_MODEL=<model>: with codex-default, the slot keeps Codex with that model instead of the package's.
+// LIVE_RUN_INSPECT=1: after the search, print its conversation read, binding status and journal.
 // LIVE_RUN_CHAT="<message>|<message>|…": after the search ends, each message is sent in the search's chat and waited for;
 // the tools the agent called and its reply are read back from the conversation (autobyteus-789).
 import fs from "node:fs";
@@ -21,6 +23,7 @@ import { execFileSync } from "node:child_process";
 import { startStudioNode } from "../support/studio-node.js";
 import { startTavilyStub } from "../support/tavily-stub.js";
 import { ALL_POSTS } from "../support/corpus.js";
+import { appRows, findFiles } from "../support/harness.js";
 
 const [HOST = "-", MODEL, TARGET = "cal.com", WAIT = "600", KEY_MODE = "stub"] = process.argv.slice(2);
 if (!MODEL || (HOST === "-" && MODEL !== "codex-default") || !["stub", "real"].includes(KEY_MODE)) {
@@ -70,6 +73,14 @@ try {
       launchOverride: { kind: "AGENT", runtimeKind: "autobyteus", llmModelIdentifier: modelId, workspaceRootPath: workspace },
     });
     console.log("put slot", slot.status);
+  } else if (process.env.LIVE_RUN_CODEX_MODEL) {
+    // Codex with another model, as a user picks one on the setup page (a model Codex does not offer is refused before
+    // any turn: startSearch answers 500).
+    const slot = await node.rest("PUT", `/applications/${encodeURIComponent(id)}/execution-resource-configurations/leadFinder`, {
+      executionResourceRef: { source: "bundle", kind: "AGENT", localId: "lead-radar" },
+      launchOverride: { kind: "AGENT", runtimeKind: "codex_app_server", llmModelIdentifier: process.env.LIVE_RUN_CODEX_MODEL, workspaceRootPath: workspace },
+    });
+    console.log("chosen model (Codex)", process.env.LIVE_RUN_CODEX_MODEL, "put slot", slot.status, JSON.stringify(slot.body).slice(0, 300));
   } else {
     console.log("chosen model (the package default: Codex)");
   }
@@ -105,6 +116,23 @@ try {
     console.log("FINAL", JSON.stringify({ status: r.status, stage: r.stage, failureKind: r.failureKind, failureMessage: r.failureMessage, profile: r.profile ?? null, queriesRun: r.queriesRun, leads: r.leads?.length, companies: r.companies?.length, drafts: (r.leads ?? []).filter((lead: any) => lead.draft).length }, null, 1).slice(0, 3000));
     for (const lead of (r.leads ?? []).slice(0, 12)) console.log("lead", JSON.stringify({ score: lead.score, kind: lead.kind, quoteCheck: lead.quoteCheck, platform: lead.platform, url: lead.url, quote: String(lead.quote ?? "").slice(0, 90), draft: lead.draft ? String(lead.draft.text).slice(0, 140) : null }));
     for (const company of (r.companies ?? []).slice(0, 5)) console.log("company", JSON.stringify(company).slice(0, 220));
+  }
+  // LIVE_RUN_INSPECT=1: the search's conversation as the page reads it, its binding and the binding's journal (what the
+  // application was told), e.g. for a failed turn on the real runtime.
+  if (process.env.LIVE_RUN_INSPECT === "1" && searchId) {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    const detail = ((await node.query(id, "getSearch", { searchId })).body as { result: Record<string, any> }).result;
+    const bindingId = detail?.conversation?.bindingId;
+    console.log("INSPECT search", JSON.stringify({ status: detail?.status, failureKind: detail?.failureKind, failureMessage: detail?.failureMessage, working: detail?.working, bindingId: bindingId ? "present" : null }));
+    if (bindingId) {
+      const read = await node.rest("GET", `${await node.pagePath(id)}/agent-conversations/${encodeURIComponent(bindingId)}`);
+      console.log("INSPECT conversation", read.status, JSON.stringify({ ended: read.body?.ended, working: read.body?.working, entries: (read.body?.entries ?? []).map((entry: any) => JSON.stringify(entry).slice(0, 300)) }));
+      for (const database of findFiles(path.join(workdir, "node-data"), (file) => file.endsWith("platform.sqlite"))) {
+        if (appRows(database, "select name from sqlite_master where type = 'table' and name = '__autobyteus_execution_event_journal'").length === 0) continue;
+        const events = appRows(database, "select family, payload_json from __autobyteus_execution_event_journal where binding_json like ? order by journal_sequence", `%${bindingId}%`);
+        console.log("INSPECT journal", JSON.stringify(events.map((event) => { const payload = JSON.parse(String(event.payload_json)); return [event.family, payload.reason ?? payload.errorMessage ?? payload.message ?? null]; })).slice(0, 2000));
+      }
+    }
   }
   // The chat (autobyteus-789): messages the founder sends a finished search, each to the end of its work. What the agent
   // did is read back from the search's conversation (the tool calls of the turn and its last reply).

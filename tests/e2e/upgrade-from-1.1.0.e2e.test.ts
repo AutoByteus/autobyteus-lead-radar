@@ -218,9 +218,9 @@ describe.runIf(enabled)("A 1.1.0 search after the upgrade to 1.2.0 (autobyteus-7
     console.log("API-09 tools sent:", JSON.stringify(chatTurn!.toolNames));
     console.log("API-09 the reopened run's system prompt is the one 1.1.0 sent:", chatTurn!.systemPrompt === firstRequest110!.systemPrompt,
       "| holds 1.2.0's \"**Another order**\":", chatTurn!.systemPrompt.includes("**Another order**"));
-    // Soft (design-spec "Known risks": a restored 1.1.0 run may keep its 1.1.0 instructions; AC-011 is the escalation
-    // trigger): the tool path below is proven either way.
-    expect.soft(chatTurn!.systemPrompt, "the 1.2.0 instructions").toContain("**Another order**");
+    // DEC-017 / SR-008: a restored run takes the current system prompt.
+    expect(chatTurn!.systemPrompt, "the 1.2.0 instructions").toContain("**Another order**");
+    expect(chatTurn!.systemPrompt, "not the prompt 1.1.0 sent").not.toBe(firstRequest110!.systemPrompt);
     // rank_leads resolved through call_tool and re-ranked the leads.
     const last = model.requests.filter((request) => request.lastUserMessage === "Show the oldest first, please").at(-1)!;
     expect(textOfToolResult(last.turnToolResults[0]!)).toContain("3 leads put in your order.");
