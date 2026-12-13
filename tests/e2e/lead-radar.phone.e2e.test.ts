@@ -12,7 +12,9 @@
  *                above it; a tap in the chat box makes it tall, Send brings it back to half; the reply streams in and
  *                nothing else changes; "Find 1 more": the new lead appears behind the sheet, its note's Show shrinks the
  *                sheet to its bar (peek) with the lead in view, a tap on the bar brings back half; another order re-ranks
- *                the leads live; the handle toggles tall and half; × closes it; no sideways scroll at 390 px.
+ *                the leads live; the handle toggles tall and half; × closes it; no sideways scroll at 390 px. Also
+ *                (autobyteus-830, needs SDK 0.4.2): the title bar is the brand alone and does not cover the shown lead,
+ *                the chat button is a 52 px round icon, the chat box's hint is whole on one line.
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`), AUTOBYTEUS_WEB_DIR (its
  * `autobyteus-web`, for Playwright, with the phone bundle built). A Codex login as for the other suites. Screenshots go
@@ -163,6 +165,18 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     const leadsBefore = await titles();
     await shot("PHONE-789-01-02-results.png");
 
+    // The title bar is the brand alone; the chat button is a 52 px round icon at the bottom right (autobyteus-830).
+    expect(await text(app().locator("header.topbar"))).toBe("Lead Radar");
+    expect(await appFrame().evaluate(() => {
+      const button = document.querySelector('[data-testid="agent-chat-launcher"]') as HTMLElement;
+      const box = button.getBoundingClientRect();
+      return {
+        name: button.getAttribute("aria-label"), title: button.title, words: button.innerText.trim(),
+        width: box.width, height: box.height, radius: getComputedStyle(button).borderRadius,
+        right: document.documentElement.clientWidth - box.right, bottom: document.documentElement.clientHeight - box.bottom,
+      };
+    })).toEqual({ name: "Chat with the agent", title: "Chat with the agent", words: "", width: 52, height: 52, radius: "50%", right: 16, bottom: 16 });
+
     // The launcher opens the chat as a half sheet: full width at the bottom, the results above it in view.
     await app().locator(sel("agent-chat-launcher")).tap();
     await panel.waitFor({ state: "visible", timeout: 30_000 });
@@ -175,6 +189,21 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     expect(half.top, "the results stay in view above").toBeGreaterThan(half.viewport.height * 0.3);
     expect(half.launcher, "the launcher hides while the chat is open").toBe(false);
     await shot("PHONE-789-01-03-sheet-half.png");
+    // The empty box shows the whole hint on one line.
+    const hint = await appFrame().evaluate(() => {
+      const input = document.querySelector('[data-testid="agent-chat-input"]') as HTMLTextAreaElement;
+      const style = getComputedStyle(input);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return {
+        placeholder: input.placeholder, value: input.value, textWidth: Math.ceil(context.measureText(input.placeholder).width),
+        room: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), scrollHeight: input.scrollHeight, clientHeight: input.clientHeight,
+      };
+    });
+    console.log("PHONE-789-01 hint:", JSON.stringify(hint));
+    expect(hint).toMatchObject({ placeholder: "Ask about these leads", value: "" });
+    expect(hint.textWidth, "the whole hint fits the box").toBeLessThanOrEqual(hint.room);
+    expect(hint.scrollHeight, "one line").toBeLessThanOrEqual(hint.clientHeight);
 
     // A tap in the chat box makes it tall (typing); Send brings it back to half; the reply streams in, nothing else changes.
     await app().locator(sel("agent-chat-input")).tap();
@@ -199,7 +228,18 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     await note.getByRole("button", { name: "Show" }).tap();
     const peek = await settled("peek");
     const added = app().locator("article.lead").last();
-    const addedBox = await added.boundingBox();
+    // Show scrolls smoothly: read the lead once it has stopped.
+    let addedBox: Json = null;
+    await waitFor("the scroll to the new lead to end", async () => {
+      const first = await added.boundingBox();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      addedBox = await added.boundingBox();
+      return first && addedBox && first.y === addedBox.y ? true : null;
+    }, 10_000);
+    // The sticky title bar does not cover the lead Show went to (autobyteus-830: its grey line and taller scroll margin are gone).
+    const topbarBox = await app().locator("header.topbar").boundingBox();
+    console.log("PHONE-789-01 show:", JSON.stringify({ topbarBox, addedBox }));
+    expect(addedBox.y, "below the title bar").toBeGreaterThanOrEqual(topbarBox.y + topbarBox.height);
     expect(peek.height, "peek: the bar only").toBeLessThan(120);
     expect(addedBox && addedBox.y >= 0 && addedBox.y + Math.min(addedBox.height, 80) <= peek.top, `the new lead in view above the bar ${JSON.stringify(addedBox)} ${JSON.stringify(peek)}`).toBe(true);
     await shot("PHONE-789-01-06-show-peek.png");

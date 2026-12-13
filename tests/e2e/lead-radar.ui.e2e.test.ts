@@ -14,7 +14,8 @@
  *   UI-80-01 Delete in the search detail: the question, Cancel, "Deleting…", the next search, a running search (autobyteus-80 UC-001)
  *   UI-80-02 a search's run in Studio's run view: live, read-only, its end without reopening and after a reload, the Runs
  *            list dot; Agent activity re-reads when the search is deleted (autobyteus-80 AC-007, AC-009, DS-006)
- *   UI-789-01 the sentence search, post ages and the chat panel: reply, new leads and notes, Show, re-rank, rewrite, Stop, reload (autobyteus-789)
+ *   UI-789-01 the sentence search, post ages and the chat panel: reply, new leads and notes, Show, re-rank, rewrite, Stop, reload (autobyteus-789);
+ *             the title bar and the round chat button: idle, working, new reply, keyboard (autobyteus-830, needs SDK 0.4.2)
  *   UI-789-02 a failed chat turn ends before the browser gets the accepted send response (DR-003, AC-005/014)
  *   API-36 what the browser saw never holds the key (AC-003)
  *
@@ -90,6 +91,20 @@ const waitForEnded = async (request: string, status: string, count: number): Pro
   });
 };
 const text = async (locator: Json): Promise<string> => ((await locator.innerText()) as string).replace(/\s+/g, " ").trim();
+/** The chat button as the user meets it: its name and tooltip, its words, look, size and place (autobyteus-830). */
+const launcherFacts = (): Promise<Json> =>
+  app().locator(testId("agent-chat-launcher")).evaluate((button: HTMLElement) => {
+    const box = button.getBoundingClientRect();
+    const style = getComputedStyle(button);
+    const dot = button.querySelector(".abc-dot")?.getBoundingClientRect();
+    return {
+      name: button.getAttribute("aria-label"), title: button.title, words: button.innerText.trim(),
+      width: box.width, height: box.height, radius: style.borderRadius, background: style.backgroundColor,
+      right: document.documentElement.clientWidth - box.right, bottom: document.documentElement.clientHeight - box.bottom,
+      icon: Boolean(button.querySelector("svg")), spinner: Boolean(button.querySelector(".abc-spin")),
+      dotAt: dot ? { top: dot.top - box.top, right: box.right - dot.right } : null,
+    };
+  });
 /** The Tavily key is set and the application is entered (so a case also runs on its own). */
 const ensureEntered = async (): Promise<void> => {
   environment.tavily.setBehavior(answerFromCorpus);
@@ -696,6 +711,11 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await dates.nth(1).getAttribute("class")).not.toContain("lead-date-old");
     await shot("UI-789-01-01-dated-leads.png");
 
+    // The title bar is the brand alone (autobyteus-830). The chat button's facts are asserted below, after one opening:
+    // whether this instant scripted answer carries the unseen dot depends on the page's event connection being up first.
+    expect(await text(app().locator("header.topbar"))).toBe("Lead Radar");
+    expect(await text(app().locator("body"))).not.toContain("nothing is posted");
+
     // The chat: the launcher opens the panel with the search's conversation; the first message is only the user's sentence.
     await app().locator('[data-testid="agent-chat-launcher"]').click();
     await panel.waitFor({ state: "visible", timeout: 30_000 });
@@ -704,6 +724,20 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await text(log.locator(".abc-agent .abc-text").last())).toBe("I found 4 leads and wrote 3 drafts.");
     expect(await text(log)).not.toContain("Settings for this search");
     await shot("UI-789-01-02-chat-open.png");
+    expect(await app().locator('[data-testid="agent-chat-input"]').getAttribute("placeholder")).toBe("Ask about these leads");
+    // Keyboard: Escape closes the chat, focus returns to the button, Enter opens it again.
+    await app().locator('[data-testid="agent-chat-input"]').press("Escape");
+    await panel.waitFor({ state: "hidden", timeout: 10_000 });
+    expect(await app().locator('[data-testid="agent-chat-launcher"]').evaluate((button: HTMLElement) => document.activeElement === button)).toBe(true);
+    // Idle, with the answer read: a round icon with no words and no dot; its label is its name and tooltip.
+    await app().locator('[data-testid="agent-chat-launcher"]').evaluate((button: HTMLElement) => button.blur());
+    await page.mouse.move(0, 0);
+    await sleep(400); // past the button's 160 ms colour transition, so the screenshot shows its resting look
+    expect(await app().getByRole("button", { name: "Chat with the agent", exact: true }).getAttribute("data-testid")).toBe("agent-chat-launcher");
+    expect(await launcherFacts()).toMatchObject({ name: "Chat with the agent", title: "Chat with the agent", words: "", width: 48, height: 48, radius: "50%", right: 24, bottom: 24, icon: true, spinner: false, dotAt: null });
+    await shot("UI-830-01-launcher-idle.png");
+    await app().locator('[data-testid="agent-chat-launcher"]').press("Enter");
+    await panel.waitFor({ state: "visible", timeout: 10_000 });
 
     // "Find 1 more": the steps show while it works, in Lead Radar's words; the new lead and its draft appear without a reload, with notes and Show.
     environment.tavily.setBehavior(async (call, corpus) => {
@@ -715,7 +749,31 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await waitFor("the step in Lead Radar's words", async () => (await text(app().locator('[data-testid="agent-chat-working"]'))).includes("Searching posts for “booking links agencies” (last month)") || null, 60_000);
     expect(await app().locator('#detail [data-testid="status-working"]').count(), "the search's pill says Working").toBe(1);
     await shot("UI-789-01-03-working.png");
+
+    // The chat closed while the agent works: the button is white with a spinner, named "Agent working…", and opens the chat.
+    await app().locator('[data-testid="agent-chat-close"]').click();
+    await page.mouse.move(0, 0);
+    await waitFor("the working button", async () => (await launcherFacts()).background === "rgb(255, 255, 255)" || null, 10_000);
+    expect(await launcherFacts()).toMatchObject({ name: "Agent working…", title: "Agent working…", words: "", width: 48, height: 48, radius: "50%", icon: false, spinner: true, dotAt: null });
+    await shot("UI-830-02-launcher-working.png");
+    await app().getByRole("button", { name: "Agent working…", exact: true }).click();
+    await app().locator('[data-testid="agent-chat-working"]').waitFor({ state: "visible", timeout: 10_000 });
+    await app().locator('[data-testid="agent-chat-close"]').click();
     findHeld.release();
+    // The reply arrives while the chat is closed: the icon is back, with the dot on the edge, until the chat is opened.
+    await page.mouse.move(0, 0);
+    await waitFor("the unseen reply on the button", async () => (await launcherFacts()).dotAt, 60_000);
+    await sleep(400); // past the colour transition; the shade is not asserted (Chromium can keep :hover on a re-shown button)
+    const replied = await launcherFacts();
+    expect(replied).toMatchObject({ name: "Chat with the agent, new reply", title: "Chat with the agent, new reply", words: "", width: 48, height: 48, icon: true, spinner: false, dotAt: { top: 2, right: 2 } });
+    expect(replied.background, "no longer the white working button").not.toBe("rgb(255, 255, 255)");
+    await shot("UI-830-03-launcher-new-reply.png");
+    await app().locator('[data-testid="agent-chat-launcher"]').click();
+    await app().locator('[data-testid="agent-chat-close"]').click();
+    expect(await launcherFacts()).toMatchObject({ name: "Chat with the agent", spinner: false, dotAt: null });
+    await app().locator('[data-testid="agent-chat-launcher"]').click();
+    await panel.waitFor({ state: "visible", timeout: 10_000 });
+
     await waitFor("the new lead without a reload", async () => (await app().locator("article.lead").count()) === 5, 60_000);
     await log.locator(".abc-note", { hasText: "1 new lead added" }).waitFor({ timeout: 60_000 });
     await log.locator(".abc-note", { hasText: "1 reply draft added" }).waitFor({ timeout: 60_000 });
