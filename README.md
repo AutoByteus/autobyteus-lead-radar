@@ -13,7 +13,7 @@ Lead Radar is an [AutoByteus](https://github.com/AutoByteus/autobyteus-workspace
 
 Searches and their results are kept on your machine, listed in the app, and open again after AutoByteus restarts.
 
-**Chat with the agent** about a search: ask for more leads, another order, other drafts or why a lead is ranked where it is. The results update as it works.
+Use the **chat button** (the speech bubble at the bottom right) to ask for more leads, another order, other drafts or why a lead is ranked where it is. The results update as it works.
 
 ## Install
 
@@ -68,7 +68,7 @@ If nothing is found, the page lists the queries the agent tried and offers **Run
 
 ### The chat
 
-**Chat with the agent** opens the chat of the search you are looking at (one chat per search). Its first message is your sentence. Ask it to find more leads (for example "Find 5 more from the last month"), to order the leads another way, to rewrite drafts or to explain a lead. While it works, the search reads **Working** and the chat shows each step; new leads are added after the others, and a note in the chat with **Show** takes you to what changed. A rewritten draft waits for your decision again. The round button stops the agent; what it found so far is kept. To search for another product, use the search box: the chat stays with its search.
+The **chat button** (the speech bubble at the bottom right) opens the chat of the search you are looking at (one chat per search). Its first message is your sentence. Ask it to find more leads (for example "Find 5 more from the last month"), to order the leads another way, to rewrite drafts or to explain a lead. While it works, the search reads **Working** and the chat shows each step; new leads are added after the others, and a note in the chat with **Show** takes you to what changed. A rewritten draft waits for your decision again. Use **Stop** in the chat to stop the agent without losing what it found. To search for another product, use the search box: the chat stays with its search.
 
 The chat also works for searches made by Lead Radar 1.1.0. Each message uses your runtime and model, like a search.
 

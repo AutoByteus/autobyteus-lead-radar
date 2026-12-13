@@ -168,9 +168,8 @@ const mountLeadRadar = ({ applicationClient, rootElement }: ApplicationBootstrap
   const chat = mountAgentChat({
     client: applicationClient,
     agentName: "Lead Finder",
-    placeholder: "Ask about these leads, or ask for more",
+    placeholder: "Ask about these leads",
     suggestions: CHAT_SUGGESTIONS,
-    launcherLabel: "Chat with the agent",
     emptyTitle: "Ask Lead Finder about this search",
     emptyText: "Questions, more leads, other drafts. The results update as it works.",
     roomFor: elements.page,
