@@ -73,6 +73,29 @@ export const startStudioWeb = async (webDir: string, port: number, backendUrl: s
   };
 };
 
+/**
+ * A cold `nuxt dev` optimizes a view's dependencies when the view is first asked for: the first requests get 504
+ * (Outdated Optimize Dep) and the navigation that asked is dropped. AutoByteus TESTING.md (browser probes) asks for a
+ * warm-up before asserting. This loads the run view (`/chat`, which a case opens from Agent activity) until it comes
+ * without such an answer, so a fresh AutoByteus checkout behaves like a warm one. Its own context records nothing.
+ */
+export const warmStudioWeb = async (browser: Json, url: string): Promise<void> => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  let outdated = false;
+  page.on("response", (response: Json) => {
+    if (response.status() === 504) outdated = true;
+  });
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    outdated = false;
+    await page.goto(`${url}/chat`, { waitUntil: "load", timeout: 120_000 });
+    await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => undefined);
+    if (!outdated) break;
+    console.log(`Studio's dev server was still optimizing dependencies (load ${attempt} of /chat).`);
+  }
+  await context.close();
+};
+
 /** `playwright-core` and a Chromium, taken from the AutoByteus worktree (the project's own browser probes use them). */
 export const loadBrowser = (webDir: string): { chromium: Json; executablePath: string | undefined } => {
   const requireFromWeb = createRequire(path.join(webDir, "package.json"));

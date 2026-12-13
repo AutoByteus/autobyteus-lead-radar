@@ -32,7 +32,7 @@ import {
   type Environment, type Json,
 } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
-import { loadBrowser, reserveLoopbackPort, startStudioWeb, type StudioWeb } from "./support/studio-web.js";
+import { loadBrowser, reserveLoopbackPort, startStudioWeb, warmStudioWeb, type StudioWeb } from "./support/studio-web.js";
 
 const webDir = process.env.AUTOBYTEUS_WEB_DIR;
 const shotsDir = process.env.LEAD_RADAR_E2E_SHOTS;
@@ -156,6 +156,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     web = await startStudioWeb(webDir!, port, environment.node.baseUrl, environment.node.credential);
     const launched = loadBrowser(webDir!);
     browser = await launched.chromium.launch({ headless: true, executablePath: launched.executablePath, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+    await warmStudioWeb(browser, web.url);
     context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, locale: "en-US", timezoneId: "UTC" });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: web.url });
     // The desktop's main process sends the node's credential with every request; the test stands in for it.
@@ -896,9 +897,10 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     console.log(`API-36: ${responsesSeen.length} responses, ${refusals.length} refused by the node itself with "database is locked" (FU-005), ${intended.length} intended refusal, ${other.length} other errors`);
     expect(other.map((response) => `${response.status} ${response.url}`)).toEqual([]);
     // Browser errors: none from the application's page. Two kinds come from outside it and are listed, not failed:
-    // the node's refusals above (the browser logs each as a failed resource) and Studio's own runtime-availability call.
+    // the node's refusals above (the browser logs each as a failed resource) and Studio's own calls (runtime
+    // availability, and the application list when a navigation aborts it in flight).
     const outsideTheApplication = (entry: string): boolean =>
-      /Failed to load resource: the server responded with a status of 500/.test(entry) || /Failed to fetch runtime availabilities/.test(entry) || /favicon/.test(entry);
+      /Failed to load resource: the server responded with a status of 500/.test(entry) || /Failed to fetch runtime availabilities/.test(entry) || /^console: Failed to fetch applications: ApolloError: Failed to fetch/.test(entry) || /favicon/.test(entry);
     console.log("API-36 browser errors listed (outside the application):", JSON.stringify(browserErrors.filter(outsideTheApplication)));
     expect(browserErrors.filter((entry) => !outsideTheApplication(entry))).toEqual([]);
   }, 120_000);
