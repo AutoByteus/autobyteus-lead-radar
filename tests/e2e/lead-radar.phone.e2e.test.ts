@@ -14,7 +14,11 @@
  *                sheet to its bar (peek) with the lead in view, a tap on the bar brings back half; another order re-ranks
  *                the leads live; the handle toggles tall and half; × closes it; no sideways scroll at 390 px. Also
  *                (autobyteus-830, needs SDK 0.4.2): the title bar is the brand alone and does not cover the shown lead,
- *                the chat button is a 52 px round icon, the chat box's hint is whole on one line.
+ *                the chat button is a 52 px round icon, with the unseen-reply dot after the search's answer and without it
+ *                once read, and the chat box's hint is whole on one line.
+ *
+ * The dot is set only for a reply the page sees end live, so the search's last reply is held until the chat panel is
+ * connected to the search's run (the node's READY frame).
  *
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`), AUTOBYTEUS_WEB_DIR (its
  * `autobyteus-web`, for Playwright, with the phone bundle built). A Codex login as for the other suites. Screenshots go
@@ -25,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "./support/corpus.js";
-import { PROFILE_WITH_SITE, callTool, e2eEnabled, makeSyntheticKey, searchThenChat, startEnvironment, waitFor, waitWorkEnded, type Environment, type Json } from "./support/harness.js";
+import { PROFILE_WITH_SITE, callTool, e2eEnabled, gate, heldBy, makeSyntheticKey, searchThenChat, startEnvironment, waitFor, waitWorkEnded, type Environment, type Json } from "./support/harness.js";
 import { answerFromCorpus } from "./support/tavily-stub.js";
 import { loadBrowser } from "./support/studio-web.js";
 
@@ -43,6 +47,8 @@ let environment: Environment;
 let browser: Json;
 let page: Json;
 const browserErrors: string[] = [];
+/** The types of the frames the node sent the chat panel on its connection to a run (READY once it is live). */
+const chatFrames: string[] = [];
 
 const sel = (id: string): string => `[data-testid="${id}"]`;
 const shot = async (name: string): Promise<void> => {
@@ -77,6 +83,10 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     page.setDefaultTimeout(30_000);
     page.on("console", (message: Json) => { if (message.type() === "error") browserErrors.push(message.text()); });
     page.on("pageerror", (error: Json) => browserErrors.push(`pageerror ${error.message}`));
+    page.on("websocket", (socket: Json) => socket.on("framereceived", ({ payload }: Json) => {
+      const frame = String(payload);
+      if (frame.includes('"autobyteus.application-agent-communication.v1"')) chatFrames.push((JSON.parse(frame) as { type: string }).type);
+    }));
     await page.goto(pairing.body.mobileUrl, { waitUntil: "domcontentloaded", timeout: 120_000 });
     await page.locator(sel("mobile-pair-button")).click({ timeout: 60_000 });
     await page.locator(sel("mobile-run-list")).waitFor({ timeout: 60_000 });
@@ -89,6 +99,7 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
   }, 120_000);
 
   it("PHONE-789-01: Lead Radar on the phone: a search, then its chat as the phone's sheet: half, tall while typing, a reply, Show shrinks it to its bar, a live re-rank, close", async () => {
+    const answer = gate();
     environment.model.setScript(searchThenChat([
       () => callTool("submit_profile", PROFILE_WITH_SITE),
       () => callTool("search_tavily", { query: "scheduling tool double booking", scope: "posts" }),
@@ -99,7 +110,7 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
       ] }),
       // A draft for each lead scoring 5 or more (Lead Radar's rule).
       () => callTool("submit_drafts", { drafts: [POSTS.redditAsk!, POSTS.redditPain!, POSTS.hnAsk!].map((post, index) => ({ leadUrl: post.url, text: `Reply ${index + 1}. ${DISCLOSURE}` })) }),
-      () => ({ kind: "text", text: "I found 3 leads and wrote 3 drafts." }),
+      heldBy(answer, { kind: "text", text: "I found 3 leads and wrote 3 drafts." }),
     ], {
       "Which lead": [() => ({ kind: "text", text: "The Reddit question about double booking: they are asking for a tool right now." })],
       "Find 1 more": [
@@ -142,6 +153,19 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
       return last;
     };
 
+    /** The chat button as the user meets it: its name and tooltip, words, unseen-reply dot, size and place (autobyteus-830). */
+    const launcherFacts = (): Promise<Json> => appFrame().evaluate(() => {
+      const button = document.querySelector('[data-testid="agent-chat-launcher"]') as HTMLElement;
+      const box = button.getBoundingClientRect();
+      return {
+        name: button.getAttribute("aria-label"), title: button.title, words: button.innerText.trim(), dot: Boolean(button.querySelector(".abc-dot")),
+        width: box.width, height: box.height, radius: getComputedStyle(button).borderRadius,
+        right: document.documentElement.clientWidth - box.right, bottom: document.documentElement.clientHeight - box.bottom,
+      };
+    });
+    /** A 52 px round icon with no words at the bottom right. */
+    const roundButton = { words: "", width: 52, height: 52, radius: "50%", right: 16, bottom: 16 };
+
     // Applications → Lead Radar, full screen.
     await page.locator(sel("mobile-applications-button")).click();
     await page.locator(sel(`mobile-application-row-${environment.applicationId}`)).click();
@@ -153,7 +177,9 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     await app().locator("#request").tap();
     await app().locator("#request").fill(SENTENCE);
     await app().locator("#start-button").tap();
-    const search = await waitFor("the search to end", async () => ((await environment.query("listSearches")) as Json[]).find((entry) => entry.request === SENTENCE && entry.status !== "running") ?? null, 120_000)
+    await waitFor("the chat live on the search's run", () => chatFrames.includes("READY"), 60_000);
+    answer.release();
+    const search =await waitFor("the search to end", async () => ((await environment.query("listSearches")) as Json[]).find((entry) => entry.request === SENTENCE && entry.status !== "running") ?? null, 120_000)
       .catch(async (error) => {
         await shot("PHONE-789-01-00-search-not-ended.png");
         console.log("PHONE-789-01 searches:", JSON.stringify(await environment.query("listSearches")).slice(0, 1500));
@@ -165,17 +191,11 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     const leadsBefore = await titles();
     await shot("PHONE-789-01-02-results.png");
 
-    // The title bar is the brand alone; the chat button is a 52 px round icon at the bottom right (autobyteus-830).
+    // The title bar is the brand alone. The search's answer arrived with the chat closed: the chat button, a round icon,
+    // carries the unseen-reply dot (autobyteus-830).
     expect(await text(app().locator("header.topbar"))).toBe("Lead Radar");
-    expect(await appFrame().evaluate(() => {
-      const button = document.querySelector('[data-testid="agent-chat-launcher"]') as HTMLElement;
-      const box = button.getBoundingClientRect();
-      return {
-        name: button.getAttribute("aria-label"), title: button.title, words: button.innerText.trim(),
-        width: box.width, height: box.height, radius: getComputedStyle(button).borderRadius,
-        right: document.documentElement.clientWidth - box.right, bottom: document.documentElement.clientHeight - box.bottom,
-      };
-    })).toEqual({ name: "Chat with the agent", title: "Chat with the agent", words: "", width: 52, height: 52, radius: "50%", right: 16, bottom: 16 });
+    await waitFor("the unseen reply on the button", async () => (await launcherFacts()).dot, 30_000);
+    expect(await launcherFacts()).toEqual({ ...roundButton, name: "Chat with the agent, new reply", title: "Chat with the agent, new reply", dot: true });
 
     // The launcher opens the chat as a half sheet: full width at the bottom, the results above it in view.
     await app().locator(sel("agent-chat-launcher")).tap();
@@ -263,6 +283,8 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     await app().locator(sel("agent-chat-close")).tap();
     await waitFor("the chat closed", async () => { const facts = await panelFacts(); return !facts.shown && facts.launcher ? facts : null; }, 10_000);
     const closed = await panelFacts();
+    // Every reply was read in the open chat: the button is idle again, without the dot.
+    expect(await launcherFacts()).toEqual({ ...roundButton, name: "Chat with the agent", title: "Chat with the agent", dot: false });
     console.log("PHONE-789-01 sheet:", JSON.stringify({ half, tall, peek, back, closed, addedBox }));
     expect(closed.scroll.scrollWidth, "no sideways scroll at 390 px").toBeLessThanOrEqual(closed.scroll.clientWidth);
     const outer = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
