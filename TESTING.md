@@ -124,11 +124,25 @@ change or move; the code reviewer checks their work.
 
 - Every change: typecheck and `npm test`, whole (seconds; every unit group and `others`). Picking groups still
   decides which tests the ticket changes, adds or removes.
-- By picked group: the real-node suites. For each picked group with a folder under `tests/e2e/`, run that folder whole:
-  `RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<built autobyteus-server-ts> npx vitest run tests/e2e/<group>/ --no-watch`
-  (with `AUTOBYTEUS_WEB_DIR` for `page`). A suite runs whole, never filtered with `-t` (Rules).
-- Whole: every real-node suite once per release candidate, against a server built from the AutoByteus branch the
-  release targets, and for a stated reason ("After A Merge And Whole Suites").
+- By picked group: the real-node suites. For each picked group with a folder under `tests/e2e/`, run every suite in
+  that folder, whole and one file at a time (Rules: one heavy run at a time; never filtered with `-t`):
+  `RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<built autobyteus-server-ts> <the suite's inputs below> npx vitest run tests/e2e/<group>/ --no-watch --no-file-parallelism`.
+  Every suite also needs the inputs every gated suite needs (Test Layers, "Gated suites": the release file, a Codex
+  login). A suite whose inputs are missing is skipped, and the command still exits 0. **A skipped suite or case has not
+  run:** read the summary, and supply the missing input, or record that suite as not run, with the reason.
+
+  | Group folder | Suite | Inputs beyond the shared ones (the file's header has the rest) |
+  | --- | --- | --- |
+  | `tests/e2e/real-node/` | `lead-radar.e2e.test.ts` | none |
+  | `tests/e2e/deletion/` | `search-deletion.e2e.test.ts` | none; run it as a user that cannot ignore folder modes (its one folder-mode case otherwise skips, saying so) |
+  | `tests/e2e/page/` | `lead-radar.ui.e2e.test.ts` | `AUTOBYTEUS_WEB_DIR` (an `autobyteus-web` folder with `node_modules`) |
+  | `tests/e2e/page/` | `lead-radar.phone.e2e.test.ts` | `AUTOBYTEUS_WEB_DIR` with the phone bundle built in it (`pnpm -C autobyteus-web build:mobile-web`, giving `dist/public/index.html`) |
+  | `tests/e2e/database/` | `upgrade-from-1.1.0.e2e.test.ts` | `AUTOBYTEUS_BASE_SERVER_DIR` (a built server of the AutoByteus the upgrade starts from) and `LEAD_RADAR_110_RELEASE_FILE` (the 1.1.0 release file) |
+
+  A ticket that adds a suite adds its row here.
+- Whole: every real-node suite once per release candidate, with every input above, one file at a time, against a
+  server built from the AutoByteus branch the release targets, and for a stated reason ("After A Merge And Whole
+  Suites").
 
 ## Choosing The Layer
 
