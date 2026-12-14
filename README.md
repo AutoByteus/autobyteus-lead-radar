@@ -17,9 +17,9 @@ Use the **chat button** (the speech bubble at the bottom right) to ask for more 
 
 ## Install
 
-Lead Radar 1.2.1 requires **AutoByteus v1.5.16-beta.7 or a later node with frontend SDK contract 7**. On a new node, turn on **Applications** in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+Lead Radar 1.2.2 requires **AutoByteus v1.5.16-beta.7 or a later node with frontend SDK contract 7**. On a new node, turn on **Applications** in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
 
-If you use Lead Radar 1.1.0, update it to 1.2.1 when you upgrade AutoByteus to contract 7. Your existing searches, drafts and decisions are kept. Version 1.1.0 will not load on the new node.
+If you use Lead Radar 1.1.0, update it to 1.2.2 when you upgrade AutoByteus to contract 7. Your existing searches, drafts and decisions are kept. Version 1.1.0 will not load on the new node.
 
 - **From the list:** open Settings → Applications. Lead Radar appears under the available applications once the list carries it. Choose **Install**.
 - **From a file:** download `lead-radar-<version>.tar.gz` from this repository's Releases page, then choose Settings → Applications → **Install it yourself → From a file**. AutoByteus tells you it has not checked the file, then runs its package checks.

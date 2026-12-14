@@ -17,10 +17,6 @@ a:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--muted); }
 
-/* The right padding keeps the brand clear of the host's floating configure button (about 48 px wide, 24 px from the edge). */
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 88px 12px 24px; background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
-.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; }
 .page { max-width: 1120px; margin: 0 auto; padding: 0 24px 40px; }
 
 .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 500; white-space: nowrap; }
@@ -115,19 +111,19 @@ h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacin
 .lead-date-old { color: #b45309; }
 .lead-date-old svg { color: #d97706; }
 .lead-date-unknown { color: #94a3b8; font-weight: 400; }
-/* A chat note's Show (DC-L07): the target scrolls clear of the top bar and is highlighted briefly. */
+/* A chat note's Show (DC-L07): the target scrolls to just below the top edge and is highlighted briefly. */
 .flash { animation: flash 1.6s ease; }
-.lead, .draft, .card { scroll-margin-top: 72px; }
+.lead, .draft, .card { scroll-margin-top: 16px; }
 @keyframes flash { 0%, 30% { box-shadow: 0 0 0 4px rgba(79, 70, 229, .25); } 100% { box-shadow: none; } }
 .detail-request { margin: 2px 0 4px; font-size: 14px; color: #334155; overflow-wrap: anywhere; }
 
-/* The framework's chat panel takes Lead Radar's look (DC-L08). Docked below the top bar on a wide page, with the page
+/* The framework's chat panel takes Lead Radar's look (DC-L08). Docked at the right on a wide page, with the page
    re-centred beside it; the page keeps room at the bottom for the chat button. */
 :root {
   --agent-chat-accent: var(--accent); --agent-chat-accent-hover: var(--accent-hover); --agent-chat-accent-soft: var(--accent-soft);
   --agent-chat-surface: var(--surface); --agent-chat-subtle: #f8fafc; --agent-chat-border: var(--border);
   --agent-chat-text: var(--text); --agent-chat-muted: var(--muted); --agent-chat-danger: var(--danger); --agent-chat-danger-soft: var(--danger-soft);
-  --agent-chat-radius: var(--radius); --agent-chat-top: 55px;
+  --agent-chat-radius: var(--radius);
 }
 .page { padding-bottom: 96px; }
 .page.abc-room { padding-right: 24px; margin-right: var(--agent-chat-width, 400px); margin-left: max(0px, calc((100vw - var(--agent-chat-width, 400px) - 1120px) / 2)); }

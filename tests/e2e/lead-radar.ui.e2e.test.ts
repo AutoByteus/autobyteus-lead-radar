@@ -15,7 +15,8 @@
  *   UI-80-02 a search's run in Studio's run view: live, read-only, its end without reopening and after a reload, the Runs
  *            list dot; Agent activity re-reads when the search is deleted (autobyteus-80 AC-007, AC-009, DS-006)
  *   UI-789-01 the sentence search, post ages and the chat panel: reply, new leads and notes, Show, re-rank, rewrite, Stop, reload (autobyteus-789);
- *             the title bar and the round chat button: idle, working, new reply, keyboard (autobyteus-830, needs SDK 0.4.2)
+ *             no top row of its own and the round chat button: idle, working, new reply, keyboard (autobyteus-830, needs
+ *             SDK 0.4.2)
  *   UI-789-02 a failed chat turn ends before the browser gets the accepted send response (DR-003, AC-005/014)
  *   API-36 what the browser saw never holds the key (AC-003)
  *
@@ -711,9 +712,10 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     expect(await dates.nth(1).getAttribute("class")).not.toContain("lead-date-old");
     await shot("UI-789-01-01-dated-leads.png");
 
-    // The title bar is the brand alone (autobyteus-830). The chat button's facts are asserted below, after one opening:
-    // whether this instant scripted answer carries the unseen dot depends on the page's event connection being up first.
-    expect(await text(app().locator("header.topbar"))).toBe("Lead Radar");
+    // No top row of its own: the page starts with its hero (autobyteus-830). The chat button's facts are asserted below,
+    // after one opening: whether this instant scripted answer carries the unseen dot depends on the page's event
+    // connection being up first.
+    expect(await app().locator(".hero").evaluate((hero: Element) => hero.getBoundingClientRect().top + window.scrollY), "nothing above the hero").toBe(0);
     expect(await text(app().locator("body"))).not.toContain("nothing is posted");
 
     // The chat: the launcher opens the panel with the search's conversation; the first message is only the user's sentence.

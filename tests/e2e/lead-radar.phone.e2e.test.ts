@@ -13,7 +13,7 @@
  *                nothing else changes; "Find 1 more": the new lead appears behind the sheet, its note's Show shrinks the
  *                sheet to its bar (peek) with the lead in view, a tap on the bar brings back half; another order re-ranks
  *                the leads live; the handle toggles tall and half; × closes it; no sideways scroll at 390 px. Also
- *                (autobyteus-830, needs SDK 0.4.2): the title bar is the brand alone and does not cover the shown lead,
+ *                (autobyteus-830, needs SDK 0.4.2): no top row of its own, Show leaves the lead 16 px below the top,
  *                the chat button is a 52 px round icon, with the unseen-reply dot after the search's answer and without it
  *                once read, and the chat box's hint is whole on one line.
  *
@@ -191,9 +191,9 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     const leadsBefore = await titles();
     await shot("PHONE-789-01-02-results.png");
 
-    // The title bar is the brand alone. The search's answer arrived with the chat closed: the chat button, a round icon,
-    // carries the unseen-reply dot (autobyteus-830).
-    expect(await text(app().locator("header.topbar"))).toBe("Lead Radar");
+    // No top row of its own: the page starts with its hero. The search's answer arrived with the chat closed: the chat
+    // button, a round icon, carries the unseen-reply dot (autobyteus-830).
+    expect(await app().locator(".hero").evaluate((hero: Element) => hero.getBoundingClientRect().top + window.scrollY), "nothing above the hero").toBe(0);
     await waitFor("the unseen reply on the button", async () => (await launcherFacts()).dot, 30_000);
     expect(await launcherFacts()).toEqual({ ...roundButton, name: "Chat with the agent, new reply", title: "Chat with the agent, new reply", dot: true });
 
@@ -256,10 +256,10 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
       addedBox = await added.boundingBox();
       return first && addedBox && first.y === addedBox.y ? true : null;
     }, 10_000);
-    // The sticky title bar does not cover the lead Show went to (autobyteus-830: its grey line and taller scroll margin are gone).
-    const topbarBox = await app().locator("header.topbar").boundingBox();
-    console.log("PHONE-789-01 show:", JSON.stringify({ topbarBox, addedBox }));
-    expect(addedBox.y, "below the title bar").toBeGreaterThanOrEqual(topbarBox.y + topbarBox.height);
+    // No sticky row is left (autobyteus-830): the lead Show went to sits its scroll margin below the page's top edge.
+    const leadTop = await added.evaluate((lead: Element) => lead.getBoundingClientRect().top);
+    console.log("PHONE-789-01 show:", JSON.stringify({ leadTop, addedBox }));
+    expect(Math.round(leadTop), "16 px below the top edge").toBe(16);
     expect(peek.height, "peek: the bar only").toBeLessThan(120);
     expect(addedBox && addedBox.y >= 0 && addedBox.y + Math.min(addedBox.height, 80) <= peek.top, `the new lead in view above the bar ${JSON.stringify(addedBox)} ${JSON.stringify(peek)}`).toBe(true);
     await shot("PHONE-789-01-06-show-peek.png");
