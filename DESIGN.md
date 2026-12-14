@@ -34,7 +34,7 @@ Main flows:
   `read_web_page`). Each tool finds its search from the caller's binding, applies
   the rule, writes and notifies the page. Declaring a tool in `application.json`
   does not give it to the agent: the node exposes only the tools the agent's
-  `agent-config.json` selects, so a new tool goes in both (`tests/manifest.test.ts`
+  `agent-config.json` selects, so a new tool goes in both (`tests/agent/manifest.test.ts`
   keeps the two lists equal).
 - **Tavily only.** The Tavily key is required: a search does not start without
   one. The agent has no other web access. The backend calls Tavily and records
