@@ -248,18 +248,12 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     await note.getByRole("button", { name: "Show" }).tap();
     const peek = await settled("peek");
     const added = app().locator("article.lead").last();
-    // Show scrolls smoothly: read the lead once it has stopped.
-    let addedBox: Json = null;
-    await waitFor("the scroll to the new lead to end", async () => {
-      const first = await added.boundingBox();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      addedBox = await added.boundingBox();
-      return first && addedBox && first.y === addedBox.y ? true : null;
-    }, 10_000);
-    // No sticky row is left (autobyteus-830): the lead Show went to sits its scroll margin below the page's top edge.
-    const leadTop = await added.evaluate((lead: Element) => lead.getBoundingClientRect().top);
-    console.log("PHONE-789-01 show:", JSON.stringify({ leadTop, addedBox }));
-    expect(Math.round(leadTop), "16 px below the top edge").toBe(16);
+    // Show scrolls smoothly, and the scroll may start late: wait for where it ends, not for a still page. No sticky row is
+    // left (autobyteus-830), so the lead comes to rest its scroll margin, 16 px, below the page's top edge.
+    await expect.poll(() => added.evaluate((lead: Element) => lead.getBoundingClientRect().top), { timeout: 10_000, message: "Show leaves the new lead 16 px below the top edge" })
+      .toSatisfy((top: number) => Math.abs(top - 16) <= 1);
+    const addedBox: Json = await added.boundingBox();
+    console.log("PHONE-789-01 show:", JSON.stringify({ leadTop: await added.evaluate((lead: Element) => lead.getBoundingClientRect().top), addedBox }));
     expect(peek.height, "peek: the bar only").toBeLessThan(120);
     expect(addedBox && addedBox.y >= 0 && addedBox.y + Math.min(addedBox.height, 80) <= peek.top, `the new lead in view above the bar ${JSON.stringify(addedBox)} ${JSON.stringify(peek)}`).toBe(true);
     await shot("PHONE-789-01-06-show-peek.png");

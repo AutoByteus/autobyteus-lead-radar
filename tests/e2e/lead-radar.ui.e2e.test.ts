@@ -784,6 +784,9 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await log.locator(".abc-note", { hasText: "1 new lead added" }).getByRole("button", { name: "Show" }).click();
     const added = app().locator("article.lead").last();
     await waitFor("Show highlights the new lead", async () => ((await added.getAttribute("class")) ?? "").includes("flash") || null, 10_000);
+    // It scrolls (smoothly) to 16 px below the top edge: no sticky row is left (autobyteus-830).
+    await expect.poll(() => added.evaluate((lead: Element) => lead.getBoundingClientRect().top), { timeout: 10_000, message: "Show leaves the new lead 16 px below the top edge" })
+      .toSatisfy((top: number) => Math.abs(top - 16) <= 1);
     await shot("UI-789-01-04-new-lead-shown.png");
     await waitWorkEnded(environment, search.searchId);
 
