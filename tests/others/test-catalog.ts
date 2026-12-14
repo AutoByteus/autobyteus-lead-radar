@@ -81,9 +81,8 @@ export function parseCatalog(text: string): { groups: Group[]; lines: Line[]; pr
     const id = group.id;
     if (group.folders && !lines.some((l) => l.group === id)) problems.push({ line: group.line, message: `group \`${id}\` has no folder line` });
   };
-  for (let i = start + 1; i < rows.length; i++) {
-    const row = rows[i];
-    const n = i + 1;
+  for (const [k, row] of rows.slice(start + 1).entries()) {
+    const n = start + 2 + k;
     if (/^## /.test(row)) break;
     if (/^### /.test(row)) {
       finish();
@@ -94,7 +93,7 @@ export function parseCatalog(text: string): { groups: Group[]; lines: Line[]; pr
         problems.push({ line: n, message: `cannot read the group heading "${row}"; expected ### \`<id>\`: <title>` });
         continue;
       }
-      const [, id, title] = m;
+      const [, id = "", title = ""] = m;
       if (!/^[a-z0-9-]+$/.test(id)) problems.push({ line: n, message: `group id \`${id}\` may hold only a-z, 0-9 and -` });
       if (seen.has(id)) problems.push({ line: n, message: `group id \`${id}\` is defined twice` });
       seen.add(id);
@@ -105,21 +104,23 @@ export function parseCatalog(text: string): { groups: Group[]; lines: Line[]; pr
     if (row.trim() === "") continue;
     const field = row.match(FIELD);
     if (field) {
-      inFolders = field[1] === "Folders";
+      const [, name, value = ""] = field;
+      inFolders = name === "Folders";
       if (!group) {
         problems.push({ line: n, message: `"${row}" belongs to no defined group` });
         continue;
       }
-      if (field[1] === "Folders") group.folders = true;
-      else if (field[1] === "Proves") group.proves = field[2].trim();
-      else if (field[1] === "Needed when") group.neededWhen = field[2].trim();
-      else group.code = field[2].trim();
+      if (name === "Folders") group.folders = true;
+      else if (name === "Proves") group.proves = value.trim();
+      else if (name === "Needed when") group.neededWhen = value.trim();
+      else group.code = value.trim();
       continue;
     }
     const item = row.match(/^\s+- `([^`]+)`\s*$/);
     if (item && inFolders) {
-      if (!group) problems.push({ line: n, message: `folder line \`${item[1]}\` belongs to no defined group` });
-      else lines.push({ path: item[1], group: group.id, line: n });
+      const [, path = ""] = item;
+      if (!group) problems.push({ line: n, message: `folder line \`${path}\` belongs to no defined group` });
+      else lines.push({ path, group: group.id, line: n });
       continue;
     }
     if (inFolders) problems.push({ line: n, message: `cannot read the folder line "${row}"; expected   - \`<folder>/\`` });
