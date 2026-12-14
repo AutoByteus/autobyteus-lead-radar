@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PLATFORMS } from "../src/backend/domain/platforms.js";
-import backend from "../src/backend/index.js";
+import { PLATFORMS } from "../../src/backend/domain/platforms.js";
+import backend from "../../src/backend/index.js";
 
-const root = join(import.meta.dirname, "..");
+const root = join(import.meta.dirname, "../..");
 const manifest = JSON.parse(readFileSync(join(root, "application.json"), "utf8")) as {
   agentTools: Array<{ name: string }>;
   configurationFields: Array<{ key: string; kind: string; options?: Array<{ value: string; label: string }> }>;

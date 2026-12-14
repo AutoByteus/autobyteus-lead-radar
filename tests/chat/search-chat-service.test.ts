@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchChatService, NO_CONVERSATION } from "../src/backend/services/search-chat-service.js";
-import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
-import { createSearchLifecycleService, FOLLOW_FAILED, IDLE_SHUTDOWN_REASON } from "../src/backend/services/search-lifecycle-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { isWatched, unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
-import { runInSearchQueue } from "../src/backend/services/search-work-queue.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "./support/sample-results.js";
+import { createSearchChatService, NO_CONVERSATION } from "../../src/backend/services/search-chat-service.js";
+import { createSearchLaunchService } from "../../src/backend/services/search-launch-service.js";
+import { createSearchLifecycleService, FOLLOW_FAILED, IDLE_SHUTDOWN_REASON } from "../../src/backend/services/search-lifecycle-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { isWatched, unwatchSearchRun } from "../../src/backend/services/search-run-monitor.js";
+import { runInSearchQueue } from "../../src/backend/services/search-work-queue.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "../support/sample-results.js";
 
 describe("SearchChatService: a chat message to a search's agent (autobyteus-789, DS-L2)", () => {
   let fake: FakeAppContext;

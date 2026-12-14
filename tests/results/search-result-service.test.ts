@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchResultService, FIRST_SEARCH_COMPLETE } from "../src/backend/services/search-result-service.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, leadList, profile, recordLeadPosts } from "./support/sample-results.js";
+import { createSearchResultService, FIRST_SEARCH_COMPLETE } from "../../src/backend/services/search-result-service.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, queries, leadList, profile, recordLeadPosts } from "../support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null; finished_at: string | null };
 

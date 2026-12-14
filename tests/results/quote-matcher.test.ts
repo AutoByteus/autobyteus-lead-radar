@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domainOf, isOnDomain, namesProduct, normalizeText, normalizeUrl, quoteFound, websiteIn } from "../src/backend/services/quote-matcher.js";
+import { domainOf, isOnDomain, namesProduct, normalizeText, normalizeUrl, quoteFound, websiteIn } from "../../src/backend/services/quote-matcher.js";
 
 describe("quote matcher (the hack-day rule)", () => {
   const content = "We keep double-booking calls because nobody knows whose 9am it is. Anyone have a tool? **Help**";

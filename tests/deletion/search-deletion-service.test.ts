@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createCompanyResultService } from "../src/backend/services/company-result-service.js";
-import { createSearchDeletionService } from "../src/backend/services/search-deletion-service.js";
-import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
-import { createSearchLifecycleService } from "../src/backend/services/search-lifecycle-service.js";
-import { createSearchReadService } from "../src/backend/services/search-read-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, profile, queries, recordLeadPosts, recordResults } from "./support/sample-results.js";
+import { createCompanyResultService } from "../../src/backend/services/company-result-service.js";
+import { createSearchDeletionService } from "../../src/backend/services/search-deletion-service.js";
+import { createSearchLaunchService } from "../../src/backend/services/search-launch-service.js";
+import { createSearchLifecycleService } from "../../src/backend/services/search-lifecycle-service.js";
+import { createSearchReadService } from "../../src/backend/services/search-read-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { unwatchSearchRun } from "../../src/backend/services/search-run-monitor.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, profile, queries, recordLeadPosts, recordResults } from "../support/sample-results.js";
 
 const TABLES = ["searches", "leads", "drafts", "companies", "tavily_queries", "tavily_results"] as const;
 

@@ -23,15 +23,15 @@
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`), AUTOBYTEUS_WEB_DIR (its
  * `autobyteus-web`, for Playwright, with the phone bundle built). A Codex login as for the other suites. Screenshots go
  * to LEAD_RADAR_E2E_SHOTS when it is set.
- * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<..> AUTOBYTEUS_WEB_DIR=<..> npx vitest run tests/e2e/lead-radar.phone.e2e.test.ts --no-watch
+ * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<..> AUTOBYTEUS_WEB_DIR=<..> npx vitest run tests/e2e/page/lead-radar.phone.e2e.test.ts --no-watch
  */
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "./support/corpus.js";
-import { PROFILE_WITH_SITE, callTool, e2eEnabled, gate, heldBy, makeSyntheticKey, searchThenChat, startEnvironment, waitFor, waitWorkEnded, type Environment, type Json } from "./support/harness.js";
-import { answerFromCorpus } from "./support/tavily-stub.js";
-import { loadBrowser } from "./support/studio-web.js";
+import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "../support/corpus.js";
+import { PROFILE_WITH_SITE, callTool, e2eEnabled, gate, heldBy, makeSyntheticKey, searchThenChat, startEnvironment, waitFor, waitWorkEnded, type Environment, type Json } from "../support/harness.js";
+import { answerFromCorpus } from "../support/tavily-stub.js";
+import { loadBrowser } from "../support/studio-web.js";
 
 const webDir = process.env.AUTOBYTEUS_WEB_DIR;
 const shotsDir = process.env.LEAD_RADAR_E2E_SHOTS;

@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
+import { createSearchLaunchService } from "../../src/backend/services/search-launch-service.js";
 import {
   createSearchLifecycleService,
   IDLE_SHUTDOWN_REASON,
   INTERRUPTED_MESSAGE,
   type SearchRunEnd,
-} from "../src/backend/services/search-lifecycle-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "./support/sample-results.js";
+} from "../../src/backend/services/search-lifecycle-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { unwatchSearchRun } from "../../src/backend/services/search-run-monitor.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "../support/sample-results.js";
 
 type SearchState = { status: string; failure_kind: string | null; failure_message: string | null };
 

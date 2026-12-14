@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { requestOfLaunchMessage } from "../src/backend/domain/launch-message.js";
-import type { SearchDetail } from "../src/backend/domain/lead-radar-model.js";
-import { buildLaunchMessage } from "../src/backend/services/search-launch-service.js";
-import { changeNotes } from "../src/frontend/change-notes.js";
-import { postAge } from "../src/frontend/post-age.js";
-import { describeLeadRadarStep, searchConversation } from "../src/frontend/search-chat.js";
-import { settings } from "./support/sample-results.js";
+import { requestOfLaunchMessage } from "../../src/backend/domain/launch-message.js";
+import type { SearchDetail } from "../../src/backend/domain/lead-radar-model.js";
+import { buildLaunchMessage } from "../../src/backend/services/search-launch-service.js";
+import { changeNotes } from "../../src/frontend/change-notes.js";
+import { postAge } from "../../src/frontend/post-age.js";
+import { describeLeadRadarStep, searchConversation } from "../../src/frontend/search-chat.js";
+import { settings } from "../support/sample-results.js";
 
 describe("the chat's first message is the user's sentence (DC-L10, DEC-011)", () => {
   it("drops the prefix and the settings lines of the launch message", () => {

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createCompanyResultService } from "../src/backend/services/company-result-service.js";
-import { createSearchReadService } from "../src/backend/services/search-read-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, leadList, profile, queries, recordLeadPosts, recordResults } from "./support/sample-results.js";
-import type { SearchSettings } from "../src/backend/domain/lead-radar-model.js";
+import { createCompanyResultService } from "../../src/backend/services/company-result-service.js";
+import { createSearchReadService } from "../../src/backend/services/search-read-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, leadList, profile, queries, recordLeadPosts, recordResults } from "../support/sample-results.js";
+import type { SearchSettings } from "../../src/backend/domain/lead-radar-model.js";
 
 const WORK_STOPPED = { accepted: false, text: "The work on this search has stopped." };
 

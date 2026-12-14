@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDraftDecisionService } from "../src/backend/services/draft-decision-service.js";
-import { createSearchReadService } from "../src/backend/services/search-read-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "./support/sample-results.js";
+import { createDraftDecisionService } from "../../src/backend/services/draft-decision-service.js";
+import { createSearchReadService } from "../../src/backend/services/search-read-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, lead, queries, profile, recordLeadPosts } from "../support/sample-results.js";
 
 describe("Search read and draft decisions", () => {
   let fake: FakeAppContext;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSearchLifecycleService } from "../src/backend/services/search-lifecycle-service.js";
-import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
-import { createSearchLaunchService } from "../src/backend/services/search-launch-service.js";
+import { createSearchLifecycleService } from "../../src/backend/services/search-lifecycle-service.js";
+import { unwatchSearchRun } from "../../src/backend/services/search-run-monitor.js";
+import { createSearchLaunchService } from "../../src/backend/services/search-launch-service.js";
 import {
   createTavilyClient,
   type TavilyClient,
@@ -9,10 +9,10 @@ import {
   type TavilySearchOutcome,
   type TavilySearchRequest,
   toPublishedDate,
-} from "../src/backend/services/tavily-client.js";
-import { createTavilySearchService } from "../src/backend/services/tavily-search-service.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch } from "./support/sample-results.js";
+} from "../../src/backend/services/tavily-client.js";
+import { createTavilySearchService } from "../../src/backend/services/tavily-search-service.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch } from "../support/sample-results.js";
 
 const KEY = "tvly-synthetic-key-000";
 const results = [

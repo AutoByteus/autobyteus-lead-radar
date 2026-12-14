@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withAppDatabase } from "../src/backend/repositories/app-database.js";
-import { createLeadRepository } from "../src/backend/repositories/lead-repository.js";
-import { createSearchRepository } from "../src/backend/repositories/search-repository.js";
-import { postAge } from "../src/frontend/post-age.js";
-import { applyMigrations } from "./support/fake-app-context.js";
+import { withAppDatabase } from "../../src/backend/repositories/app-database.js";
+import { createLeadRepository } from "../../src/backend/repositories/lead-repository.js";
+import { createSearchRepository } from "../../src/backend/repositories/search-repository.js";
+import { postAge } from "../../src/frontend/post-age.js";
+import { applyMigrations } from "../support/fake-app-context.js";
 
-const MIGRATION_002 = join(import.meta.dirname, "../src/backend/migrations/002_chat_and_request.sql");
+const MIGRATION_002 = join(import.meta.dirname, "../../src/backend/migrations/002_chat_and_request.sql");
 
 describe("migration 002 on a 1.1.0 database (autobyteus-789)", () => {
   let dir: string;

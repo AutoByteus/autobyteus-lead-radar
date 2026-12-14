@@ -20,11 +20,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ALL_POSTS, POSTS, quoteOf } from "./support/corpus.js";
-import { PROFILE, SLOT_KEY, callTool, closing, e2eEnabled, findFiles, appRows, playSteps, repositoryRoot, sleep, waitFor, type Json } from "./support/harness.js";
-import { startScriptedModel, scriptedModelIdentifier, type ModelRequest, type ScriptedModel } from "./support/scripted-model.js";
-import { startStudioNode, type StudioNode } from "./support/studio-node.js";
-import { answerFromCorpus, startTavilyStub, type TavilyStub } from "./support/tavily-stub.js";
+import { ALL_POSTS, POSTS, quoteOf } from "../support/corpus.js";
+import { PROFILE, SLOT_KEY, callTool, closing, e2eEnabled, findFiles, appRows, playSteps, repositoryRoot, sleep, waitFor, type Json } from "../support/harness.js";
+import { startScriptedModel, scriptedModelIdentifier, type ModelRequest, type ScriptedModel } from "../support/scripted-model.js";
+import { startStudioNode, type StudioNode } from "../support/studio-node.js";
+import { answerFromCorpus, startTavilyStub, type TavilyStub } from "../support/tavily-stub.js";
 
 const baseServerDir = process.env.AUTOBYTEUS_BASE_SERVER_DIR;
 const serverDir = process.env.AUTOBYTEUS_SERVER_DIR;

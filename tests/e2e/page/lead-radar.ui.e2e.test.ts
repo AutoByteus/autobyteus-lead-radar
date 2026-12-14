@@ -23,18 +23,18 @@
  * Gate: RUN_LEAD_RADAR_E2E=1, AUTOBYTEUS_SERVER_DIR (a built `autobyteus-server-ts`) and AUTOBYTEUS_WEB_DIR (the
  * AutoByteus worktree's `autobyteus-web`, with its dependencies installed). A Codex login is needed as for the other
  * suite (see its header). Screenshots go to LEAD_RADAR_E2E_SHOTS when it is set.
- * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<..> AUTOBYTEUS_WEB_DIR=<..> npx vitest run tests/e2e/lead-radar.ui.e2e.test.ts --no-watch
+ * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<..> AUTOBYTEUS_WEB_DIR=<..> npx vitest run tests/e2e/page/lead-radar.ui.e2e.test.ts --no-watch
  */
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "./support/corpus.js";
+import { POST_AGE_DAYS, POSTS, dayOf, quoteOf } from "../support/corpus.js";
 import {
   PROFILE, PROFILE_WITH_SITE, after, bindingOf, callTool, closing, conversationOf, e2eEnabled, filesHolding, gate, heldBy, makeSyntheticKey, playSteps, searchThenChat, sleep, startEnvironment, waitFor, waitWorkEnded,
   type Environment, type Json,
-} from "./support/harness.js";
-import { answerFromCorpus } from "./support/tavily-stub.js";
-import { loadBrowser, reserveLoopbackPort, startStudioWeb, warmStudioWeb, type StudioWeb } from "./support/studio-web.js";
+} from "../support/harness.js";
+import { answerFromCorpus } from "../support/tavily-stub.js";
+import { loadBrowser, reserveLoopbackPort, startStudioWeb, warmStudioWeb, type StudioWeb } from "../support/studio-web.js";
 
 const webDir = process.env.AUTOBYTEUS_WEB_DIR;
 const shotsDir = process.env.LEAD_RADAR_E2E_SHOTS;

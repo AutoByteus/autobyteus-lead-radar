@@ -1,10 +1,10 @@
 import type { ApplicationConfigurationSnapshot } from "@autobyteus/application-backend-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchLaunchService, buildLaunchMessage } from "../src/backend/services/search-launch-service.js";
-import { createSearchReadService } from "../src/backend/services/search-read-service.js";
-import { createSearchSettingsService } from "../src/backend/services/search-settings-service.js";
-import { unwatchSearchRun } from "../src/backend/services/search-run-monitor.js";
-import { createFakeAppContext, DEFAULT_SNAPSHOT, type FakeAppContext } from "./support/fake-app-context.js";
+import { createSearchLaunchService, buildLaunchMessage } from "../../src/backend/services/search-launch-service.js";
+import { createSearchReadService } from "../../src/backend/services/search-read-service.js";
+import { createSearchSettingsService } from "../../src/backend/services/search-settings-service.js";
+import { unwatchSearchRun } from "../../src/backend/services/search-run-monitor.js";
+import { createFakeAppContext, DEFAULT_SNAPSHOT, type FakeAppContext } from "../support/fake-app-context.js";
 
 const snapshot = (
   values: Record<string, unknown> = {},

@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSearchLifecycleService } from "../src/backend/services/search-lifecycle-service.js";
-import { createSearchResultService } from "../src/backend/services/search-result-service.js";
-import { createFakeAppContext, type FakeAppContext } from "./support/fake-app-context.js";
-import { insertRunningSearch, profile } from "./support/sample-results.js";
+import { createSearchLifecycleService } from "../../src/backend/services/search-lifecycle-service.js";
+import { createSearchResultService } from "../../src/backend/services/search-result-service.js";
+import { createFakeAppContext, type FakeAppContext } from "../support/fake-app-context.js";
+import { insertRunningSearch, profile } from "../support/sample-results.js";
 
 // The server process opens app.sqlite while the backend writes (CR-004). A reader in another process holds the file
 // for a moment; a write must wait for it, not fail with "database is locked". The holder must be another process:

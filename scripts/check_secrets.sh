@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The secret gate (AC-003): no key-like value in the tracked files or in the built package.
 # Exit 1 and print the file and pattern name (never the value) when one is found.
-# With file arguments it scans only those files (used by tests/secret-gate.test.ts); without, the tracked files
+# With file arguments it scans only those files (used by tests/others/secret-gate.test.ts); without, the tracked files
 # and the built package.
 set -euo pipefail
 cd "$(dirname "$0")/.."

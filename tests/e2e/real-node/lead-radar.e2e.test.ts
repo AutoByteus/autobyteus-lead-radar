@@ -27,15 +27,15 @@
  * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<path> npx vitest run tests/e2e --no-watch --no-file-parallelism
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POST_AGE_DAYS, POSTS, PRODUCT_PAGE, dayOf, quoteOf } from "./support/corpus.js";
+import { POST_AGE_DAYS, POSTS, PRODUCT_PAGE, dayOf, quoteOf } from "../support/corpus.js";
 import {
   ALL_PLATFORMS, PROFILE, PROFILE_WITH_SITE, after, appRows, bindingOf, byRequest, callTool, closing, e2eEnabled, filesHolding, findFiles, gate, heldBy, holdReader, lastToolText,
   makeSyntheticKey, playSteps, runSearch, sleep, startEnvironment, toolTexts, waitFor, waitRunFreed,
   conversationOf, runEventsOf, searchThenChat, sendChat, waitWorkEnded,
   type Environment, type Json, type Step,
-} from "./support/harness.js";
-import { answerFromCorpus, type TavilyBehavior } from "./support/tavily-stub.js";
-import type { ModelReply, ModelRequest } from "./support/scripted-model.js";
+} from "../support/harness.js";
+import { answerFromCorpus, type TavilyBehavior } from "../support/tavily-stub.js";
+import type { ModelReply, ModelRequest } from "../support/scripted-model.js";
 
 const DISCLOSURE = "disclosure: I'm Ryan and I work on Cal.com";
 const key = makeSyntheticKey();

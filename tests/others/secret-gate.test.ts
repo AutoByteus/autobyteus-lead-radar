@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // The gate (scripts/check_secrets.sh) must fail on every key format the owner uses. The samples are built here at
 // run time so that this file itself holds no key-like value.
-const GATE = resolve(__dirname, "..", "scripts", "check_secrets.sh");
+const GATE = resolve(__dirname, "..", "..", "scripts", "check_secrets.sh");
 const filler = (length: number) => "a1B2c3D4e5".repeat(Math.ceil(length / 10)).slice(0, length);
 
 const runGate = (files: string[]) => spawnSync("bash", [GATE, ...files], { encoding: "utf8" });

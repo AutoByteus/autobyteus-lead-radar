@@ -11,7 +11,7 @@
  *             a second delete resolves and changes nothing (AC-001, AC-005, QR-002)
  *   API-80-02 a failed search (AC-001)
  *   API-80-03 a stopped search (AC-001)
- *   (AC-003, a search whose run never started, is proven by tests/search-deletion-service.test.ts: on a real node the
+ *   (AC-003, a search whose run never started, is proven by tests/deletion/search-deletion-service.test.ts: on a real node the
  *   run is created before anything after Lead Radar's own checks can fail, so no search without a binding can be made
  *   from outside; the no-binding branch of the delete runs here in API-80-01's second delete.)
  *   API-80-05 a running search with its run view open: the run is stopped, then everything goes; the open view does not
@@ -33,17 +33,17 @@
  *
  * Gate: RUN_LEAD_RADAR_E2E=1. Prerequisites as `lead-radar.e2e.test.ts` (a built `autobyteus-server-ts` that has
  * `agentExecution.delete`, a Codex login for the node's readiness check, `npm run build`).
- * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<path> npx vitest run tests/e2e/search-deletion.e2e.test.ts --no-watch
+ * Run: RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<path> npx vitest run tests/e2e/deletion/search-deletion.e2e.test.ts --no-watch
  */
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POSTS, quoteOf } from "./support/corpus.js";
+import { POSTS, quoteOf } from "../support/corpus.js";
 import {
   PROFILE, appRows, bindingOf, callTool, closing, e2eEnabled, findFiles, gate, heldBy, makeSyntheticKey, playSteps, runSearch,
   searchThenChat, sleep, startEnvironment, waitFor, waitRunFreed, waitWorkEnded, type Environment, type Json,
-} from "./support/harness.js";
-import { answerFromCorpus } from "./support/tavily-stub.js";
+} from "../support/harness.js";
+import { answerFromCorpus } from "../support/tavily-stub.js";
 
 const key = makeSyntheticKey();
 const DISCLOSURE = "disclosure: I'm Ryan and I work on Cal.com";
