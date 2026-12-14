@@ -128,8 +128,9 @@ change or move; the code reviewer checks their work.
   that folder, whole and one file at a time (Rules: one heavy run at a time; never filtered with `-t`):
   `RUN_LEAD_RADAR_E2E=1 AUTOBYTEUS_SERVER_DIR=<built autobyteus-server-ts> <the suite's inputs below> npx vitest run tests/e2e/<group>/ --no-watch --no-file-parallelism`.
   Every suite also needs the inputs every gated suite needs (Test Layers, "Gated suites": the release file, a Codex
-  login). A suite whose inputs are missing is skipped, and the command still exits 0. **A skipped suite or case has not
-  run:** read the summary, and supply the missing input, or record that suite as not run, with the reason.
+  login); a missing Codex login does not skip a suite, it fails it. A suite whose inputs in the table are missing is
+  skipped, and the command still exits 0. **A skipped suite or case has not run:** read the summary, and supply the
+  missing input, or record that suite as not run, with the reason.
 
   | Group folder | Suite | Inputs beyond the shared ones (the file's header has the rest) |
   | --- | --- | --- |
