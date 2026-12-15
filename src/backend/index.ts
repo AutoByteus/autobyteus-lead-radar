@@ -11,7 +11,7 @@ import { submitProfile } from "./agent-tools/submit-profile.js";
 import type { DraftDecision } from "./domain/lead-radar-model.js";
 import { onRunEnded } from "./event-handlers/on-run-ended.js";
 import { createDraftDecisionService } from "./services/draft-decision-service.js";
-import { createSearchChatService } from "./services/search-chat-service.js";
+import { createSearchChatService, type ContinueChat } from "./services/search-chat-service.js";
 import { createSearchDeletionService } from "./services/search-deletion-service.js";
 import { createSearchLaunchService } from "./services/search-launch-service.js";
 import { createSearchLifecycleService } from "./services/search-lifecycle-service.js";
@@ -32,6 +32,8 @@ export default defineApplication({
   commands: {
     startSearch: (input, context) =>
       createSearchLaunchService(context).start((input as { request: string }).request),
+    continueChat: (input, context) =>
+      createSearchChatService(context).continueChat(input as ContinueChat),
     sendChatMessage: (input, context) => {
       const { searchId, text } = input as { searchId: string; text: string };
       return createSearchChatService(context).send(searchId, text);

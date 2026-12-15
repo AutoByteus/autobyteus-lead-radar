@@ -820,7 +820,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     // A chat turn the model fails, five times (Known Risk 6: the panel settles at the live ERROR and reads the newest page
     // at once; the turn's TURN_FAILURE must be there, or the error line would vanish until the next settle). Each time:
     // the error line shows live, and it is still there through the settle and 3 s after; the search stays as it was.
-    const errors = log.locator('[data-testid="agent-chat-error"]');
+    const errors = log.locator('[data-testid="agent-chat-turn-failure"]');
     const leadsBeforeFailures = await titles();
     const failureSamples: Array<{ round: number; shownMs: number; lowestAfterShown: number; expected: number }> = [];
     for (let round = 1; round <= 5; round += 1) {
@@ -876,7 +876,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await app().locator('[data-testid="agent-chat-launcher"]').click();
     await log.locator(".abc-agent .abc-text", { hasText: "The first draft is shorter now." }).waitFor({ timeout: 60_000 });
     expect(await log.locator(".abc-user").count()).toBe(10);
-    expect(await log.locator('[data-testid="agent-chat-error"]').count(), "the five failed turns read back from history").toBe(5);
+    expect(await log.locator('[data-testid="agent-chat-turn-failure"]').count(), "the five failed turns read back from history").toBe(5);
     await shot("UI-789-01-08-after-reload.png");
     await app().locator('[data-testid="agent-chat-close"]').click();
   }, 900_000);
@@ -893,7 +893,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     const log = app().locator('[data-testid="agent-chat-log"]');
     if (!(await log.isVisible())) await app().locator('[data-testid="agent-chat-launcher"]').click();
     await log.locator(".abc-user .abc-bubble", { hasText: request }).waitFor();
-    const errors = log.locator('[data-testid="agent-chat-error"]');
+    const errors = log.locator('[data-testid="agent-chat-turn-failure"]');
     expect(await errors.count()).toBe(0);
 
     // Keep the actual 200 reply in transit until this fast turn is in history and the binding has ended.
@@ -925,6 +925,7 @@ describe.skipIf(!e2eEnabled || !webDir)("Lead Radar in Studio's web frontend", (
     await errors.waitFor({ state: "visible", timeout: 60_000 });
     await app().locator('[data-testid="agent-chat-working"]').waitFor({ state: "hidden", timeout: 60_000 });
     expect(await errors.count()).toBe(1);
+    expect(await errors.locator('[data-testid="agent-chat-continue"]').count()).toBe(1);
     expect(await log.locator(".abc-user .abc-bubble", { hasText: message }).count()).toBe(1);
     await app().locator('[data-testid="agent-chat-close"]').click();
   }, 300_000);

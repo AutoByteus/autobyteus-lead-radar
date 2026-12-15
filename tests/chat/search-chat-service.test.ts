@@ -45,6 +45,62 @@ describe("SearchChatService: a chat message to a search's agent (autobyteus-789,
     fake.dispose();
   });
 
+  const from = { runtimeKind: "codex_app_server", llmModelIdentifier: "gpt" };
+  const switchTo = { runtimeKind: "autobyteus", llmModelIdentifier: "local", llmConfig: null };
+  const turnId = "turn:1";
+
+  it("switches before opening work, then reopens and follows before continuing; it never resends", async () => {
+    await finishedSearch();
+    const address = { bindingId, memberAddress: null };
+    fake.context.agentExecution.switchModel = async (input) => {
+      expect(input).toEqual({ address, turnId, from, to: switchTo });
+      expect(row().chat_work_since).toBeNull();
+      return { outcome: "SWITCHED", reason: null };
+    };
+    fake.context.agentExecution.continueTurn = async (input) => {
+      expect(input).toEqual({ address, turnId });
+      expect(fake.calls.reopen).toEqual([bindingId]);
+      expect(isWatched(searchId)).toBe(true);
+      expect(row().chat_work_since).not.toBeNull();
+      return { outcome: "ACCEPTED", reason: null };
+    };
+    expect(await chat().continueChat({ searchId, turnId, from, switchTo })).toMatchObject({
+      switched: { outcome: "SWITCHED" }, continued: { outcome: "ACCEPTED" },
+    });
+    expect(fake.calls.sendInput).toEqual([]);
+    await observer().onEvent({ event: { type: "TURN_COMPLETED" } } as never);
+    expect(row().chat_work_since).toBeNull();
+  });
+
+  it("a refused switch does not open work, and a refused continue ends only its own work", async () => {
+    await finishedSearch();
+    fake.context.agentExecution.switchModel = async () => ({ outcome: "REFUSED", reason: "blocked" });
+    fake.context.agentExecution.continueTurn = async () => ({ outcome: "ALREADY_CONTINUED", reason: null });
+    expect(await chat().continueChat({ searchId, from, turnId, switchTo })).toEqual({
+      switched: { outcome: "REFUSED", reason: "blocked" }, continued: null,
+    });
+    expect(fake.calls.notifications).toEqual([]);
+    expect(fake.calls.reopen).toEqual([]);
+    const request = { searchId, from, turnId, switchTo: null };
+    expect(await chat().continueChat(request)).toMatchObject({ continued: { outcome: "ALREADY_CONTINUED" } });
+    expect(row().chat_work_since).toBeNull();
+    fake.context.agentExecution.continueTurn = async () => ({ outcome: "ACCEPTED", reason: null });
+    await chat().continueChat(request);
+    fake.context.agentExecution.continueTurn = async () => ({ outcome: "ALREADY_CONTINUED", reason: null });
+    await chat().continueChat(request);
+    expect(row().chat_work_since).not.toBeNull();
+  });
+
+  it("reports the committed switch even when the continue throws", async () => {
+    await finishedSearch();
+    fake.context.agentExecution.switchModel = async () => ({ outcome: "SWITCHED", reason: null });
+    fake.context.agentExecution.continueTurn = async () => { throw new Error("offline"); };
+    expect(await chat().continueChat({ searchId, from, turnId, switchTo })).toMatchObject({
+      switched: { outcome: "SWITCHED" }, continued: { outcome: "NOT_ACCEPTED", reason: "offline" },
+    });
+    expect(row().chat_work_since).toBeNull();
+  });
+
   it("reopens an ended run, follows it again, sends the message and opens chat work", async () => {
     await finishedSearch();
     expect(await chat().send(searchId, "  Find 3 more  ")).toEqual({ accepted: true });

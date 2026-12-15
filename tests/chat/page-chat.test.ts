@@ -96,6 +96,17 @@ describe("the conversation Lead Radar gives the panel", () => {
     expect(conversation.presentUserMessage!({ text: "The user's request: later", isFirst: false })).toBe("The user's request: later");
   });
 
+  it("continues on the selected search through the app and returns both outcomes", async () => {
+    const input = { turnId: "turn:1", from: { runtimeKind: "codex_app_server", llmModelIdentifier: "gpt" }, switchTo: null };
+    const result = { switched: null, continued: { outcome: "ACCEPTED", reason: null } };
+    const conversation = searchConversation(async (name, payload) => {
+      expect(name).toBe("continueChat");
+      expect(payload).toEqual({ searchId: "s1", ...input });
+      return result;
+    }, detail());
+    expect(await conversation!.continueTurn!(input)).toEqual(result);
+  });
+
   it("is none for a search whose agent never started", () => {
     expect(searchConversation(async () => ({}), detail({ conversation: null }))).toBeNull();
   });

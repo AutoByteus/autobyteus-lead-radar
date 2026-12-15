@@ -125,10 +125,11 @@ export const createSearchLifecycleService = (context: LeadRadarContext) => {
       failRunning(searchId, { kind: "agent_reported", message }),
 
     /** Opens chat work for a chat message (a set one keeps its start); the page is told when it opened. */
-    async beginChatWork(searchId: string): Promise<void> {
+    async beginChatWork(searchId: string): Promise<boolean> {
       const opened = withAppDatabase(context.storage.appDatabasePath, (db) =>
         createSearchRepository(db).beginChatWork(searchId, new Date().toISOString()));
       if (opened) await notify(searchId);
+      return opened;
     },
 
     /** Ends chat work without a run end (a chat message the node refused). */

@@ -1,7 +1,7 @@
 // Lead Radar's side of the chat with a search's agent (DC-L05..L10): the framework's panel shows the conversation; this
 // file says how Lead Radar sends and stops (through its own backend, so the search's work rules hold), the words for
 // its tools' steps, and that the first message shows only the user's sentence.
-import type { AgentChatConversation, AgentChatStep } from "@autobyteus/application-frontend-sdk/agent-chat";
+import type { AgentChatContinueResult, AgentChatConversation, AgentChatStep } from "@autobyteus/application-frontend-sdk/agent-chat";
 import { requestOfLaunchMessage } from "../backend/domain/launch-message.js";
 import type { SearchDetail } from "./view-model.js";
 
@@ -83,6 +83,8 @@ export const searchConversation = (command: Command, search: SearchDetail): Agen
   const { searchId } = search;
   return {
     address: { bindingId: search.conversation.bindingId, memberAddress: null },
+    continueTurn: async ({ turnId, from, switchTo }) =>
+      await command("continueChat", { searchId, turnId, from, switchTo }) as AgentChatContinueResult,
     send: async (text) => { await command("sendChatMessage", { searchId, text }); },
     stop: async () => { await command("stopSearch", { searchId }); },
     describeStep: describeLeadRadarStep,

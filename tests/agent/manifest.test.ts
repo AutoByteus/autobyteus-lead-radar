@@ -51,7 +51,7 @@ describe("the manifest agrees with the code", () => {
   it("answers the queries and commands the page calls", () => {
     expect(Object.keys(backend.queries ?? {}).sort()).toEqual(["getSearch", "getSettings", "listSearches"]);
     expect(Object.keys(backend.commands ?? {}).sort()).toEqual([
-      "deleteSearch", "saveDraftEdit", "sendChatMessage", "setDraftDecision", "startSearch", "stopSearch",
+      "continueChat", "deleteSearch", "saveDraftEdit", "sendChatMessage", "setDraftDecision", "startSearch", "stopSearch",
     ]);
   });
 
