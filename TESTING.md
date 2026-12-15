@@ -183,9 +183,14 @@ change or move; the code reviewer checks their work.
   native runtime with a model on an LM Studio host; `- codex-default` keeps the package default (Codex) and links the Codex login
   into a throwaway `CODEX_HOME`. Tavily is `stub` by default: a synthetic key goes into the vault and every Tavily call (`search`
   and `extract`) goes to the stand-in over the fictional corpus, so the quotes are `verified`. That proves the application, the
-  runtime and the model, not Tavily. With `real` the key is read from `LEAD_RADAR_TAVILY_KEY`, a key assigned to the validation
-  (never an owner or hack-day key), and the calls reach api.tavily.com; a posts search is two requests and a search costs about
-  20 to 30 credits. The script needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE` and prints whether the key appears
+  runtime and the model, not Tavily.
+  `vault-stub` uses that same stand-in with a placeholder from a **throwaway** AutoByteus test vault.
+  `real` reaches api.tavily.com and requires the founder's approval for each run (about 20–30 credits per search).
+  For both vault modes set `AUTOBYTEUS_TEST_VAULT` to the vault directory, never a key. The script reads
+  `test.tavily.api-key` using the built server's `autobyteus-ts` and sends it only to the throwaway node's own vault.
+  To provision the selected test vault, use `pnpm test-vault setup --source <file>` in AutoByteus with an owner-private
+  file containing `AUTOBYTEUS_TEST_TAVILY_API_KEY=<key>` (for `real`, only the assigned validation key).
+  Verify with `pnpm test-vault status`. The script needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE` and prints whether the key appears
   anywhere in the node's output or answers. `tests/e2e/live/lm-proxy.mjs` in front of the host records what the model is sent and
   answers. A Codex run spends the account's quota and fails with the provider's usage-limit message when it is spent; read the
   reset time from that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools

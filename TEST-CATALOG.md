@@ -75,9 +75,9 @@ groups listed, because tests there build, assert or read the changed thing:
   - `tests/results/`
 
 ### `tavily`: Tavily search and page reads
-- Proves: The Tavily client at its I/O boundary (the key's handling, errors mapped to fixed messages) and `search_tavily` and `read_web_page`: the request for each scope and what is recorded.
-- Needed when: Changes to the Tavily client, the two web tools or what a search records of them.
-- Code: `src/backend/services/tavily-client.ts`; `src/backend/services/tavily-search-service.ts`; `src/backend/agent-tools/search-tavily.ts`; `src/backend/agent-tools/read-web-page.ts`
+- Proves: The Tavily client at its I/O boundary (the key's handling, errors mapped to fixed messages) and `search_tavily` and `read_web_page`: the request for each scope and what is recorded. Also the live check's test-vault key reader and its refusals.
+- Needed when: Changes to the Tavily client, the two web tools, what a search records of them, or the live check's key source.
+- Code: `src/backend/services/tavily-client.ts`; `src/backend/services/tavily-search-service.ts`; `src/backend/agent-tools/search-tavily.ts`; `src/backend/agent-tools/read-web-page.ts`; `tests/e2e/support/test-vault-key.ts`
 - Folders:
   - `tests/tavily/`
 
