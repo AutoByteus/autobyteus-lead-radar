@@ -17,9 +17,9 @@ Use the **chat button** (the speech bubble at the bottom right) to ask for more 
 
 ## Install
 
-Lead Radar 1.2.2 requires **AutoByteus v1.5.16-beta.7 or a later node with frontend SDK contract 7**. On a new node, turn on **Applications** in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
+Lead Radar 1.3.0 requires **AutoByteus v1.5.16-beta.7 or a later node with frontend SDK contract 7**. On a new node, turn on **Applications** in **Server Settings**, then open Settings → Applications. If your node runs in Docker, install from the desktop app connected to that node (the phone web cannot open these settings).
 
-If you use Lead Radar 1.1.0, update it to 1.2.2 when you upgrade AutoByteus to contract 7. Your existing searches, drafts and decisions are kept. Version 1.1.0 will not load on the new node.
+If you use Lead Radar 1.1.0, update it to 1.3.0 when you upgrade AutoByteus to contract 7. Your existing searches, drafts and decisions are kept. Version 1.1.0 will not load on the new node.
 
 - **From the list:** open Settings → Applications. Lead Radar appears under the available applications once the list carries it. Choose **Install**.
 - **From a file:** download `lead-radar-<version>.tar.gz` from this repository's Releases page, then choose Settings → Applications → **Install it yourself → From a file**. AutoByteus tells you it has not checked the file, then runs its package checks.
@@ -70,7 +70,11 @@ If nothing is found, the page lists the queries the agent tried and offers **Run
 
 The **chat button** (the speech bubble at the bottom right) opens the chat of the search you are looking at (one chat per search). Its first message is your sentence. Ask it to find more leads (for example "Find 5 more from the last month"), to order the leads another way, to rewrite drafts or to explain a lead. While it works, the search reads **Working** and the chat shows each step; new leads are added after the others, and a note in the chat with **Show** takes you to what changed. A rewritten draft waits for your decision again. Use **Stop** in the chat to stop the agent without losing what it found. To search for another product, use the search box: the chat stays with its search.
 
-The chat also works for searches made by Lead Radar 1.1.0. Each message uses your runtime and model, like a search.
+On **AutoByteus 1.5.18-beta.1 or later**, you can change the model for this search from the chat header while the agent is idle. No message is sent until you type one. Your choice stays with this chat. It does not change **Configure** or the model for a new search.
+
+If a turn fails, **Continue** asks the agent to carry on without resending your question. At a usage limit, wait for the reset or choose **Switch model** and then **Switch and continue**. The picker offers models that can run now. If another device continues first, you do not start a second turn.
+
+The chat also works for searches made by Lead Radar 1.1.0. Older contract-7 nodes keep the **Try again** action and do not show model switching.
 
 **Delete** removes a search you no longer want, in any state, after you confirm: its leads, drafts and companies, and the
 agent's run in AutoByteus (a running search is stopped first). It cannot be undone. If AutoByteus cannot delete the run

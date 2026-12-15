@@ -42,7 +42,7 @@ Main flows:
   against it. A page read (`read_web_page`) is not recorded: it feeds the profile
   only.
 - **Lifecycle.** A search has work open during its first search (`running`)
-  and while the agent works from a chat message (chat work,
+  and while the agent works from a chat message or continuation (chat work,
   `chat_work_since`); the tools work only then. At each turn end Lead Radar
   asks AutoByteus to shut the run down if it is idle (`shutDownIfIdle`); only
   when it did does the work end (the first search fails if it is still running;
@@ -54,6 +54,14 @@ Main flows:
   (`@autobyteus/application-frontend-sdk/agent-chat`) for the selected search.
   A message goes through `sendChatMessage`: chat work opens, an ended run is
   reopened with its conversation and followed again, then the message is sent.
+  A failed turn goes through `continueChat` in the same search queue. If
+  requested, switch the conversation first and stop unless it succeeds. Open
+  chat work, reopen when needed, follow the binding and claim the failed turn
+  via `continueTurn`. Do not send the original input again. On refusal, close
+  only the work this attempt opened: another device may be working already.
+  A committed switch survives a refused continuation. A header change sets
+  the model for the next input without opening work. Neither path writes the
+  configured slot for new searches.
   Lead Radar supplies the panel's step words and shows only the user's sentence
   as the first message. The page notes what the agent changed (new leads, a new
   order, drafts) from its own redraw; the notes are not stored.
@@ -74,7 +82,7 @@ The app's words, used the same in code, tables, tools and UI.
 | --- | --- |
 | Search | One Lead Radar request. It owns one agent run and its conversation |
 | Request | What the user wrote: a website, a product name or a sentence about it (up to 1,000 characters). A 1.1.0 search's target is its request |
-| Chat work | The agent works from a chat message on the search; open from the message until the run is shut down idle or ends |
+| Chat work | The agent works from a message or continuation on the search; open from that request until the run is shut down idle or ends |
 | Settings | The user's Lead Radar configuration: tone, disclosure name, platforms, max leads, Tavily key (required) |
 | Platform | A site to search (Reddit, Hacker News…). In this app, never the AutoByteus platform |
 | Platform group | `discussion` (Reddit, Hacker News, Indie Hackers, Stack Overflow, Quora, X) or `article` (LinkedIn, dev.to, Medium). A `posts` search asks each group on its own, so long articles do not crowd the discussions out |
