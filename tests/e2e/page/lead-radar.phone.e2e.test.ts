@@ -166,8 +166,17 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
     /** A 52 px round icon with no words at the bottom right. */
     const roundButton = { words: "", width: 52, height: 52, radius: "50%", right: 16, bottom: 16 };
 
-    // Applications → Lead Radar, full screen.
-    await page.locator(sel("mobile-applications-button")).click();
+    // Applications → Lead Radar, full screen. Studio up to 1.5.19 has an Applications button on the run
+    // list; later phones keep Applications in the run list's menu. Only one of the two exists.
+    const button = page.locator(sel("mobile-applications-button"));
+    const menu = page.locator(sel("mobile-menu-button"));
+    await button.or(menu).first().waitFor();
+    if (await button.count()) {
+      await button.click();
+    } else {
+      await menu.click();
+      await page.locator(sel("mobile-menu-applications")).click();
+    }
     await page.locator(sel(`mobile-application-row-${environment.applicationId}`)).click();
     await waitFor("Lead Radar open on the phone", async () => (await page.locator(sel("mobile-application-screen")).getAttribute("data-state")) === "open" || null, 120_000);
     await app().locator("#request").waitFor({ timeout: 120_000 });

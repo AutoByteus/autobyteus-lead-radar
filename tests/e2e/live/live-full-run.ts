@@ -7,11 +7,12 @@
 //   ~/.codex/auth.json (or LEAD_RADAR_E2E_CODEX_AUTH) is linked read-only into a throwaway CODEX_HOME.
 // - stub (default): a synthetic Tavily key is stored in the vault and every Tavily call (`search` and `extract`) goes to a local
 //   stand-in that answers from a fictional corpus. It proves the application, the runtime and the model; it does not prove Tavily.
-// - vault-stub: same stand-in, but set AUTOBYTEUS_TEST_VAULT to a throwaway test vault holding a placeholder.
-// - real: only with the founder's approval. Set AUTOBYTEUS_TEST_VAULT to the AutoByteus test vault holding the assigned
-//   test key. Calls reach api.tavily.com and cost about 20–30 credits per search.
-// Both vault modes read test.tavily.api-key (setup file alias AUTOBYTEUS_TEST_TAVILY_API_KEY) via the built server's
-// autobyteus-ts and send it only to the throwaway node's own vault. No key is read from the environment.
+// - vault-stub: same stand-in, but set AUTOBYTEUS_TEST_VAULT to a throwaway test sharing node holding a placeholder.
+// - real: only with the founder's approval. Set AUTOBYTEUS_TEST_VAULT to the AutoByteus test sharing node that gives the
+//   assigned test key. Calls reach api.tavily.com and cost about 20–30 credits per search.
+// For both vault modes AUTOBYTEUS_TEST_VAULT is the sharing node's HTTPS address, never a key. The built server's
+// autobyteus-ts takes the node's access key from the owner-only file ~/.autobyteus-test/vault-access-key and reads
+// test.tavily.api-key, which goes only to the throwaway node's own vault. No key is read from the environment.
 // Lead Radar needs the key for every search (design SR-008): without one the search is refused, which `API-16` covers.
 // The node starts on its own port and data folder under a throwaway directory, never ~/.autobyteus or port 8000. Prompts of a
 // live run are synthetic. To see what the model is sent, point the host at tests/e2e/live/lm-proxy.mjs.

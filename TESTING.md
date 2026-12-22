@@ -175,8 +175,8 @@ change or move; the code reviewer checks their work.
   calls to `https://api.tavily.com/search` and `https://api.tavily.com/extract` (`tavily-redirect.mjs`); the application's
   code is unchanged. A search needs the key (design SR-008), so every case that runs one sets it first.
 - Keys are synthetic: a random `tvly-…` value per run, set through the node's configuration route. No real key is used
-  or written anywhere. A real provider key reaches a node only through the AutoByteus test vault
-  (`AUTOBYTEUS_TEST_VAULT`), never from an `.env` file or the environment.
+  or written anywhere. A real provider key reaches a node only through the AutoByteus test vault, a sharing node
+  (`AUTOBYTEUS_TEST_VAULT`; AutoByteus `TESTING.md`, "Test vault"), never from an `.env` file or the environment.
 - Fixtures are in `tests/e2e/support/corpus.ts`: public-looking synthetic posts.
 - Live runs (a real model; none of this runs in CI or `npm test`): `tests/e2e/live/live-full-run.ts` (`npx vite-node`) starts a
   built node on its own port and data folder and runs one search to leads and drafts. `<host> <model id>` moves the slot to the
@@ -184,13 +184,15 @@ change or move; the code reviewer checks their work.
   into a throwaway `CODEX_HOME`. Tavily is `stub` by default: a synthetic key goes into the vault and every Tavily call (`search`
   and `extract`) goes to the stand-in over the fictional corpus, so the quotes are `verified`. That proves the application, the
   runtime and the model, not Tavily.
-  `vault-stub` uses that same stand-in with a placeholder from a **throwaway** AutoByteus test vault.
+  `vault-stub` uses that same stand-in with a placeholder from a **throwaway** AutoByteus test sharing node.
   `real` reaches api.tavily.com and requires the founder's approval for each run (about 20–30 credits per search).
-  For both vault modes set `AUTOBYTEUS_TEST_VAULT` to the vault directory, never a key. The script reads
-  `test.tavily.api-key` using the built server's `autobyteus-ts` and sends it only to the throwaway node's own vault.
-  To provision the selected test vault, use `pnpm test-vault setup --source <file>` in AutoByteus with an owner-private
-  file containing `AUTOBYTEUS_TEST_TAVILY_API_KEY=<key>` (for `real`, only the assigned validation key).
-  Verify with `pnpm test-vault status`. The script needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE` and prints whether the key appears
+  For both vault modes set `AUTOBYTEUS_TEST_VAULT` to the sharing node's HTTPS address, never a key. The node's access
+  key is read from the owner-only file `~/.autobyteus-test/vault-access-key` in the caller's home (mode 0600). The script
+  reads `test.tavily.api-key` using the built server's `autobyteus-ts`, so the server needs the shared test vault
+  (autobyteus-779, v1.5.20-beta.5 and later), and sends it only to the throwaway node's own vault. The sharing node's
+  owner chooses the keys in **Settings → Key Vault** (for `real`, only the assigned validation key) and grants access
+  under **Sharing**.
+  The script needs `AUTOBYTEUS_SERVER_DIR` and `LEAD_RADAR_RELEASE_FILE` and prints whether the key appears
   anywhere in the node's output or answers. `tests/e2e/live/lm-proxy.mjs` in front of the host records what the model is sent and
   answers. A Codex run spends the account's quota and fails with the provider's usage-limit message when it is spent; read the
   reset time from that message before planning the run. A Claude login or a Nebius key is never taken from the machine's own tools
