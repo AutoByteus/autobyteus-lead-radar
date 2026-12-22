@@ -227,12 +227,18 @@ describe.skipIf(!e2eEnabled || !webDir || !fs.existsSync(phoneBundle))("Lead Rad
       return {
         placeholder: input.placeholder, value: input.value, textWidth: Math.ceil(context.measureText(input.placeholder).width),
         room: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), scrollHeight: input.scrollHeight, clientHeight: input.clientHeight,
+        lineHeight: parseFloat(style.lineHeight), padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
       };
     });
     console.log("PHONE-789-01 hint:", JSON.stringify(hint));
     expect(hint).toMatchObject({ placeholder: "Ask about these leads", value: "" });
     expect(hint.textWidth, "the whole hint fits the box").toBeLessThanOrEqual(hint.room);
-    expect(hint.scrollHeight, "one line").toBeLessThanOrEqual(hint.clientHeight);
+    // One line: the box's content is one line of text and its padding (1 px for rounding).
+    expect(hint.scrollHeight, "one line").toBeLessThanOrEqual(hint.lineHeight + hint.padding + 1);
+    // Application SDK 0.6.0 sizes the box when the chat opens, to scrollHeight, which on a border-box page leaves out the two
+    // 1 px borders: that much is out of view (autobyteus-39 follow-ups FU-009, and FU-007 on the same element; not fixed in
+    // 0.6.0). Allow no more, and go back to 0 when the SDK counts the borders.
+    expect(hint.scrollHeight - hint.clientHeight, "only the borders out of view (FU-007/009)").toBeLessThanOrEqual(2);
 
     // A tap in the chat box makes it tall (typing); Send brings it back to half; the reply streams in, nothing else changes.
     await app().locator(sel("agent-chat-input")).tap();
